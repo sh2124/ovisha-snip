@@ -1,0 +1,154 @@
+import { emit } from '@tauri-apps/api/event'
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { call, load as picture, pic, run, useEvent, type WinRect } from './api'
+import { Icon, type IconName } from './Icon'
+
+type Mode = 'area' | 'window' | 'free' | 'text' | 'color'
+type State = { token: number; mode: Mode; video: boolean; active: boolean; windows: WinRect[] }
+type Pt = [number, number]
+
+const MODES: [Mode | 'full', string, IconName][] = [['area', 'Area', 'area'], ['window', 'Window', 'window'], ['full', 'Full screen', 'full'], ['free', 'Freeform', 'free'], ['text', 'Copy text', 'text'], ['color', 'Pick color', 'color']]
+const REC = ['area', 'window', 'full']
+const HINT: Record<Mode, string> = {
+  area: 'Drag over the part you want', window: 'Click the window you want', free: 'Draw around anything, in any shape',
+  text: 'Drag over words to copy them as text', color: 'Click anywhere to copy its color',
+}
+const box = (p: Pt[]) => {
+  const xs = p.map((a) => a[0]), ys = p.map((a) => a[1]), x = Math.min(...xs), y = Math.min(...ys)
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
+}
+
+/** Covers one monitor with its frozen picture. All points are in pixels of that picture. */
+export function Overlay({ index }: { index: number }) {
+  const [st, setSt] = useState<State | null>(null)
+  const [mode, setMode] = useState<Mode>('area')
+  const [video, setVideo] = useState(false)
+  const [drag, setDrag] = useState<Pt[] | null>(null)
+  const [at, setAt] = useState<Pt | null>(null)
+  const [delays, setDelays] = useState(false)
+  const [size, setSize] = useState<Pt>([1, 1])
+  const [view, setView] = useState<Pt>([innerWidth, innerHeight])
+  const pixels = useRef<CanvasRenderingContext2D | null>(null)
+  const shot = useRef<HTMLCanvasElement>(null)
+  const loupe = useRef<HTMLCanvasElement>(null)
+
+  const load = useCallback(async () => {
+    const s = await call<State | null>('overlay_state', { index })
+    setDrag(null); setAt(null); setDelays(false)
+    if (s) { setMode(s.mode); setVideo(s.video) }
+    setSt(s)
+  }, [index])
+  useEffect(() => { load() }, [load])
+  useEvent('capture', load)
+  const toMode = (m: Mode) => { setMode(m); setDrag(null); setAt(null) }
+  const toVideo = (v: boolean) => { setVideo(v); setDrag(null); if (v && !REC.includes(mode)) setMode('area') }
+  // The bar is on one screen. The other screens hear about changes through events.
+  useEvent('mode', (m) => toMode(m as Mode))
+  useEvent('video', (v) => toVideo(v as boolean))
+  useEffect(() => {
+    const f = () => setView([innerWidth, innerHeight])
+    addEventListener('resize', f)
+    return () => removeEventListener('resize', f)
+  }, [])
+
+  const close = useCallback((cmd: string, args?: Record<string, unknown>) => { run(cmd, args); setSt(null); pixels.current = null }, [])
+
+  const token = st?.token
+  useEffect(() => {
+    if (token == null) return
+    let old = false
+    picture(pic(`shot/${index}?${token}`)).then((img) => {
+      const c = shot.current
+      if (old || !c) return
+      c.width = img.naturalWidth; c.height = img.naturalHeight
+      const ctx = c.getContext('2d', { willReadFrequently: true })!
+      ctx.drawImage(img, 0, 0)
+      pixels.current = ctx
+      setSize([c.width, c.height])
+      // Anything painted while the window is still hidden can be lost, so it is painted again once it is visible.
+      const again = () => { if (!old) ctx.drawImage(img, 0, 0) }
+      call('overlay_ready', { index, token }).then(() => { again(); requestAnimationFrame(again); for (const ms of [60, 200, 500]) setTimeout(again, ms) }, () => {})
+    }, () => { if (!old) close('cancel_capture') })
+    return () => { old = true }
+  }, [token, index, close])
+
+  const k: Pt = [size[0] / view[0], size[1] / view[1]]
+  const point = (e: PointerEvent): Pt => [Math.max(0, Math.min(size[0], e.clientX * k[0])), Math.max(0, Math.min(size[1], e.clientY * k[1]))]
+  const under = (p: Pt) => st?.windows.find((w) => p[0] >= w.x && p[0] < w.x + w.w && p[1] >= w.y && p[1] < w.y + w.h)
+  const hex = (p: Pt) => {
+    const d = pixels.current?.getImageData(Math.min(size[0] - 1, Math.floor(p[0])), Math.min(size[1] - 1, Math.floor(p[1])), 1, 1).data
+    return d ? '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase() : ''
+  }
+  const finish = (r: { x: number; y: number; w: number; h: number; id?: number }, points?: Pt[]) =>
+    video ? close('choose_recording', { index, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)], window: r.id ?? null }) : close('finish_region', { index, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)], points: points ?? null, readText: mode === 'text' })
+
+  const choose = (id: Mode | 'full') => { if (id === 'full') finish({ x: 0, y: 0, w: size[0], h: size[1] }); else { toMode(id); emit('mode', id) } }
+  // Number keys and Esc come from the Rust side, so they work even when another program has the keyboard.
+  useEvent('key', (n) => { const m = st && MODES[Number(n) - 1]; if (m && (!video || REC.includes(m[0]))) choose(m[0]) })
+
+  useEffect(() => {
+    const c = loupe.current?.getContext('2d'), src = pixels.current
+    if (!c || !src || !at) return
+    c.imageSmoothingEnabled = false
+    c.fillStyle = '#16181D'; c.fillRect(0, 0, 110, 110)
+    c.drawImage(src.canvas, Math.floor(at[0]) - 5, Math.floor(at[1]) - 5, 11, 11, 0, 0, 110, 110)
+    c.strokeStyle = '#16181D'; c.lineWidth = 3; c.strokeRect(50, 50, 10, 10)
+    c.strokeStyle = '#FFFFFF'; c.lineWidth = 1.5; c.strokeRect(50, 50, 10, 10)
+  }, [at])
+
+  if (!st) return null
+  const r = mode === 'window' ? at && under(at) : drag && mode !== 'free' ? box(drag) : null
+  const css = r && { left: r.x / k[0], top: r.y / k[1], width: r.w / k[0], height: r.h / k[1] }
+
+  return (
+    <div
+      className="overlay"
+      onContextMenu={() => close('cancel_capture')}
+      onPointerDown={(e) => {
+        if (e.button) return
+        const p = point(e)
+        if (mode === 'window') { const w = under(p); if (w) finish(w) } else if (mode === 'color') close('finish_color', { hex: hex(p) })
+        else { e.currentTarget.setPointerCapture(e.pointerId); setDrag([p, p]) }
+      }}
+      onPointerMove={(e) => {
+        const p = point(e)
+        if (mode === 'window' || mode === 'color') setAt(p)
+        else if (drag) setDrag(mode === 'free' ? [...drag, p] : [drag[0], p])
+      }}
+      onPointerLeave={() => setAt(null)}
+      onPointerUp={(e) => {
+        if (!drag) return
+        const pts: Pt[] = mode === 'free' ? drag : [drag[0], point(e)], b = box(pts)
+        if (b.w < 4 || b.h < 4) setDrag(null); else finish(b, mode === 'free' ? pts : undefined)
+      }}
+    >
+      {/* A canvas and not an image: an image may be decoded only after the window is already visible. */}
+      <canvas ref={shot} />
+      {css ? <div className="cut" style={css} /> : mode !== 'color' && <div className="dim" />}
+      {css && <div className="measure" style={{ left: css.left, top: css.top > 40 ? css.top - 34 : css.top + 8 }}>{Math.round(r!.w)} × {Math.round(r!.h)}</div>}
+      {mode === 'free' && drag && <svg viewBox={`0 0 ${size[0]} ${size[1]}`} preserveAspectRatio="none"><polygon points={drag.join(' ')} fill="rgb(255 255 255 / .25)" stroke="#fff" strokeWidth={2.5 * k[0]} /></svg>}
+      {mode === 'color' && at && (
+        <div className="picker" style={{ left: Math.min(at[0] / k[0] + 20, view[0] - 140), top: Math.min(at[1] / k[1] + 20, view[1] - 170) }}>
+          <canvas ref={loupe} width={110} height={110} />
+          <span><i style={{ background: hex(at) }} />{hex(at)}</span>
+        </div>
+      )}
+      {st.active && !drag && (
+        <div className="bar" onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onPointerEnter={() => setAt(null)}>
+          <div>
+            <div className="seg"><button aria-pressed={!video} onClick={() => { toVideo(false); emit('video', false) }}>Picture</button><button aria-pressed={video} onClick={() => { toVideo(true); emit('video', true) }}>Video</button></div>
+            <hr />
+            {MODES.filter((m) => !video || REC.includes(m[0])).map(([id, label, icon], i) => (
+              <button key={id} className="icon" aria-label={label} title={`${label} (${i + 1})`} aria-pressed={mode === id} onClick={() => choose(id)}><Icon name={icon} /></button>
+            ))}
+            <hr />
+            {!video && (delays ? [3, 5, 10].map((n) => <button key={n} className="icon" aria-label={`Wait ${n} seconds`} title={`Wait ${n} seconds`} onClick={() => close('start_capture', { mode, delay: n })}>{n}s</button>)
+              : <button className="icon" aria-label="Delay" title="Wait a few seconds first" onClick={() => setDelays(true)}><Icon name="timer" /></button>)}
+            <button className="icon" aria-label="Cancel" title="Cancel (Esc)" onClick={() => close('cancel_capture')}><Icon name="x" size={16} /></button>
+          </div>
+          <p>{video ? (mode === 'window' ? 'Click the window to record' : 'Drag over the part to record') : HINT[mode]}</p>
+        </div>
+      )}
+    </div>
+  )
+}

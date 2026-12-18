@@ -1,0 +1,93 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ago, call, clock, isPic, run, thumb, useEvent, type Item, type Settings } from './api'
+import { Icon } from './Icon'
+import { Switch } from './Switch'
+
+type Tab = 'all' | 'pictures' | 'text' | 'pinned'
+const TABS: [Tab, string][] = [['all', 'All'], ['pictures', 'Media'], ['text', 'Text'], ['pinned', 'Pinned']]
+
+const seen = (i: Item) => isPic(i) || i.kind === 'video'
+
+export function Panel() {
+  const [items, setItems] = useState<Item[]>([])
+  const [current, setCurrent] = useState(0)
+  const [set, setSet] = useState<Settings | null>(null)
+  const [tab, setTab] = useState<Tab>('all')
+  const [q, setQ] = useState('')
+  const [note, setNote] = useState<{ text: string; undo?: boolean } | null>(null)
+  const timer = useRef(0)
+  const list = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+
+  const load = useCallback(async () => {
+    const r = await call<{ items: Item[]; current: number }>('list_items')
+    setItems(r.items); setCurrent(r.current)
+  }, [])
+  const loadSet = useCallback(async () => setSet((await call<{ settings: Settings }>('get_settings')).settings), [])
+  useEffect(() => { load(); loadSet() }, [load, loadSet])
+  useEvent('items', load)
+  useEvent('settings', loadSet)
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return run('hide_window')
+      const all = [...list.current!.querySelectorAll<HTMLElement>('.body')], at = all.indexOf(document.activeElement as HTMLElement)
+      if (e.key === 'ArrowDown') all[Math.min(all.length - 1, at + 1)]?.focus()
+      else if (e.key === 'ArrowUp') (at > 0 ? all[at - 1] : search.current)?.focus()
+      else if (e.key === 'Delete' && at >= 0) { all[at].parentElement!.querySelector<HTMLElement>('.remove')!.click(); (all[at + 1] ?? all[at - 1] ?? search.current)?.focus() }
+      else return
+      e.preventDefault()
+    }
+    // Ready to type as soon as it opens.
+    const g = () => search.current?.focus()
+    addEventListener('keydown', f); addEventListener('focus', g)
+    return () => { removeEventListener('keydown', f); removeEventListener('focus', g) }
+  }, [])
+
+  const say = (text: string, undo?: boolean) => {
+    clearTimeout(timer.current)
+    setNote({ text, undo })
+    timer.current = window.setTimeout(() => setNote(null), 6000)
+  }
+  const act = (cmd: string, args: Record<string, unknown>) => call(cmd, args).catch((e) => say(String(e)))
+
+  const find = q.trim().toLowerCase()
+  const shown = items.filter((i) => (tab === 'all' || (tab === 'pinned' ? i.pinned : tab === 'pictures' ? seen(i) : !seen(i))) && (!find || (i.text ?? '').toLowerCase().includes(find)))
+
+  return (
+    <main className="panel">
+      <header>
+        <input ref={search} type="search" aria-label="Search copied text" placeholder="Search clipboard" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="icon" aria-label="Open library" title="Open library" onClick={() => run('do_action', { what: 'home' })}><Icon name="home" /></button>
+        <button className="icon" aria-label="Record" title="Record" onClick={() => run('do_action', { what: 'record' })}><Icon name="record" /></button>
+        <button className="icon primary" aria-label="New snip" title="New snip" onClick={() => run('do_action', { what: 'area' })}><Icon name="area" /></button>
+      </header>
+      <nav>
+        <div className="seg">{TABS.map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
+        <button className="danger" disabled={!items.length} onClick={() => call<number>('clear_items').then((n) => say(n ? 'History cleared. Pinned items are kept.' : 'Pinned items stay until you remove them.', n > 0), (e) => say(String(e)))}>Clear</button>
+      </nav>
+      <div className="list" ref={list}>
+        {shown.map((i) => (
+          <article key={i.id} className={i.id === current ? 'now' : ''}>
+            <button className="body" aria-label={`Copy this ${isPic(i) ? 'picture' : i.kind} again`} onClick={() => act('copy_item', { id: i.id })}>
+              {seen(i) ? <img src={thumb(i)} alt="" loading="lazy" /> : i.kind === 'color' && <i style={{ background: i.text! }} />}
+              <span><span className="text">{isPic(i) ? `${i.w} × ${i.h}` : i.kind === 'video' ? `Recording ${clock(i.ms)}` : i.text!.slice(0, 300)}</span><small>{i.id === current ? 'Ready to paste' : ago(i.created)}</small></span>
+            </button>
+            <div className="acts">
+              {seen(i) && <button className="icon" aria-label="Open" title={isPic(i) ? 'Mark up' : 'Open'} onClick={() => act('open_editor', { id: i.id })}><Icon name={isPic(i) ? 'pencil' : 'play'} size={15} /></button>}
+              <button className={i.pinned ? 'icon on' : 'icon'} aria-label="Pin" title={i.pinned ? 'Unpin' : 'Pin'} aria-pressed={i.pinned} onClick={() => act('pin_item', { id: i.id, on: !i.pinned })}><Icon name="pin" size={15} fill={i.pinned} /></button>
+              <button className="icon remove" aria-label="Remove" title="Remove" onClick={() => act('remove_items', { ids: [i.id] }).then(() => say('Removed.', true))}><Icon name="trash" size={15} /></button>
+            </div>
+          </article>
+        ))}
+        {!shown.length && <p className="empty">{items.length ? 'Nothing here. Try another word or choose All.' : 'Take a snip and it will appear here, ready to paste.'}</p>}
+      </div>
+      {note && <div className="dock" role="status"><span>{note.text}</span>{note.undo && <button className="pill" onClick={() => { act('undo_remove', {}); setNote(null) }}>Undo</button>}</div>}
+      {set && (
+        <div className="allow">
+          <b>Save copied text</b>
+          <Switch label="Save copied text" on={set.saveText} flip={() => { const v = { ...set, saveText: !set.saveText }; setSet(v); act('set_settings', { settings: v }) }} />
+        </div>
+      )}
+    </main>
+  )
+}

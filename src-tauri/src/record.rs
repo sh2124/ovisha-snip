@@ -1,0 +1,201 @@
+//! The recording itself: frames and sound on one clock, written to an MP4.
+use crate::audio::Mixer;
+use crate::platform::{self, Encoder, Grabber};
+use image::RgbaImage;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::time::{Duration, Instant};
+
+pub const FPS: u32 = 30;
+const SECOND: i64 = 10_000_000;
+
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    /// Follow this window when it moves
+    pub window: Option<i64>,
+    /// From the corner of the window to the corner of the area. Not zero when a part of the window was off the screen.
+    pub shift: (i32, i32),
+    pub full: bool,
+}
+
+#[derive(Default)]
+pub struct Control {
+    pub paused: AtomicBool,
+    pub stop: AtomicBool,
+    pub grab: AtomicBool,
+    pub millis: AtomicU64,
+}
+
+pub struct Options {
+    pub mic: bool,
+    pub system: bool,
+    pub pointer: bool,
+    pub clicks: bool,
+}
+
+pub struct Done {
+    pub first: RgbaImage,
+    pub millis: u64,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Video needs even sizes, and the Windows encoder takes at most 4096 x 2304.
+pub fn size(w: u32, h: u32) -> (u32, u32) {
+    let k = (4096.0 / w as f64).min(2304.0 / h as f64).min(1.0);
+    let even = |v: u32| ((v as f64 * k) as u32 & !1).max(2);
+    (even(w), even(h))
+}
+
+/// To the colours that video uses (BT.709, NV12).
+pub fn to_nv12(bgra: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
+    out.resize(w * h * 3 / 2, 0);
+    let (luma, chroma) = out.split_at_mut(w * h);
+    for (row, y) in bgra.chunks_exact(w * 4).zip(luma.chunks_exact_mut(w)) {
+        for (p, o) in row.chunks_exact(4).zip(y) {
+            *o = ((16 * p[0] as u32 + 157 * p[1] as u32 + 47 * p[2] as u32 + 4224) >> 8) as u8;
+        }
+    }
+    for (rows, c) in bgra.chunks_exact(w * 8).zip(chroma.chunks_exact_mut(w)) {
+        let (top, low) = rows.split_at(w * 4);
+        for ((a, b), o) in top.chunks_exact(8).zip(low.chunks_exact(8)).zip(c.chunks_exact_mut(2)) {
+            let m = |i: usize| a[i] as i32 + a[i + 4] as i32 + b[i] as i32 + b[i + 4] as i32;
+            let (b, g, r) = (m(0), m(1), m(2));
+            o[0] = ((112 * b - 86 * g - 26 * r + (128 << 10) + 512) >> 10) as u8;
+            o[1] = ((-10 * b - 102 * g + 112 * r + (128 << 10) + 512) >> 10) as u8;
+        }
+    }
+}
+
+pub fn to_image(bgra: &[u8], w: u32, h: u32) -> RgbaImage {
+    let px = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+    RgbaImage::from_raw(w, h, px).expect("the size matches")
+}
+
+pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl Fn(&str), frame: impl Fn(RgbaImage, u64)) -> Result<Done, String> {
+    let (w, h) = size(t.w, t.h);
+    let full = if (w, h) == (t.w & !1, t.h & !1) { (w, h) } else { (t.w, t.h) };
+    let mut grab = Grabber::new(full, (w, h))?;
+    let (sound, missing) = Mixer::open(o.mic, o.system);
+    if !missing.is_empty() {
+        warn(&missing.join(" and "));
+    }
+    let with_sound = o.mic || o.system;
+    let mut enc = Encoder::new(path, w, h, FPS, with_sound)?;
+    if with_sound && !enc.has_audio() && missing.is_empty() {
+        warn("sound encoder");
+    }
+    let with_sound = enc.has_audio();
+    let (mut nv12, mut first, mut last) = (vec![], None, None::<i64>);
+    let (mut x, mut y) = (t.x, t.y);
+    let mut samples = 0i64;
+    let mut paused = Duration::ZERO;
+    sound.clear();
+    let start = Instant::now();
+    loop {
+        if c.paused.load(SeqCst) {
+            let from = Instant::now();
+            while c.paused.load(SeqCst) && !c.stop.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            paused += from.elapsed();
+            sound.clear();
+        }
+        let now = start.elapsed() - paused;
+        let n = (now.as_micros() as i64 * FPS as i64) / 1_000_000;
+        if last.is_some_and(|l| n <= l) {
+            let next = Duration::from_micros(((last.unwrap() + 1) * 1_000_000 / FPS as i64) as u64);
+            std::thread::sleep(next.saturating_sub(now).clamp(Duration::from_millis(1), Duration::from_millis(40)));
+            if !c.stop.load(SeqCst) {
+                continue;
+            }
+        }
+        let mut closed = false;
+        if let Some(id) = t.window {
+            match platform::window_at(id) {
+                Some(Some(p)) => (x, y) = (p.0 + t.shift.0, p.1 + t.shift.1),
+                Some(None) => {} // minimised: keep recording the same place
+                None => closed = true,
+            }
+        }
+        let n = n.max(last.map_or(0, |l| l + 1));
+        let px = grab.grab(x, y, o.pointer, o.clicks);
+        to_nv12(px, w as usize, h as usize, &mut nv12);
+        if first.is_none() {
+            first = Some(to_image(px, w, h));
+        }
+        let ms = n as u64 * 1000 / FPS as u64;
+        if c.grab.swap(false, SeqCst) {
+            frame(to_image(px, w, h), ms);
+        }
+        enc.video(&nv12, n * SECOND / FPS as i64, SECOND / FPS as i64)?;
+        last = Some(n);
+        c.millis.store(ms, SeqCst);
+        if with_sound {
+            let want = (n + 1) * 48000 / FPS as i64 - samples;
+            let pcm = sound.take(want.max(0) as usize);
+            enc.audio(&pcm, samples * SECOND / 48000)?;
+            samples += want.max(0);
+        }
+        if closed || c.stop.load(SeqCst) {
+            break;
+        }
+    }
+    enc.finish()?;
+    Ok(Done { first: first.ok_or("Nothing was recorded")?, millis: (last.unwrap_or(0) as u64 + 1) * 1000 / FPS as u64, w, h })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_even_and_fit_the_encoder() {
+        assert_eq!((size(641, 481), size(1920, 1080)), ((640, 480), (1920, 1080)));
+        let (w, h) = size(5120, 1440);
+        assert!(w <= 4096 && h % 2 == 0 && (w as f32 / h as f32 - 5120.0 / 1440.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn colours_are_right() {
+        let mut o = vec![];
+        let one = |p: [u8; 4], o: &mut Vec<u8>| {
+            to_nv12(&p.repeat(4), 2, 2, o);
+            [o[0], o[4], o[5]]
+        };
+        let near = |a: [u8; 3], b: [u8; 3]| assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2), "{a:?} {b:?}");
+        assert_eq!(one([255, 255, 255, 0], &mut o), [235, 128, 128]);
+        near(one([0, 0, 0, 0], &mut o), [16, 128, 128]);
+        near(one([0, 0, 255, 0], &mut o), [63, 102, 240]);
+        near(one([255, 0, 0, 0], &mut o), [32, 240, 118]);
+    }
+
+    /// Records the real screen for a moment, trims it, and checks the files.
+    #[test]
+    fn records_and_trims() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a.mp4"), d.path().join("b.mp4"));
+        let c = Control::default();
+        let done = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(2200));
+                c.stop.store(true, SeqCst);
+            });
+            let t = Target { x: 60, y: 100, w: 401, h: 300, window: None, shift: (0, 0), full: false };
+            record(&t, &Options { mic: true, system: true, pointer: true, clicks: true }, &c, &a, |m| println!("no {m}"), |_, _| {}).unwrap()
+        });
+        println!("{} ms, {} bytes", done.millis, std::fs::metadata(&a).unwrap().len());
+        assert!((1900..2700).contains(&done.millis));
+        assert_eq!((done.w, done.h), (400, 300));
+        platform::trim(&a, &b, 400, 300, FPS, SECOND / 2, SECOND * 3 / 2).unwrap();
+        assert!(std::fs::metadata(&b).unwrap().len() > 2000);
+        if let Ok(keep) = std::env::var("SNIP_TEST_OUT") {
+            std::fs::copy(&a, format!("{keep}/a.mp4")).unwrap();
+            std::fs::copy(&b, format!("{keep}/b.mp4")).unwrap();
+        }
+    }
+}

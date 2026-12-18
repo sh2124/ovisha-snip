@@ -1,0 +1,377 @@
+//! Screen frames and MP4 files, with the H.264 and AAC encoders that are part of Windows.
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+type R<T> = Result<T, String>;
+fn why(what: &'static str) -> impl Fn(windows::core::Error) -> String {
+    move |e| format!("{what} ({:#010x})", e.code().0)
+}
+
+/// Where a window is now. `None` when it was closed, `Some(None)` while it is minimised.
+pub fn window_at(id: i64) -> Option<Option<(i32, i32)>> {
+    let h = HWND(id as *mut c_void);
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() {
+            return None;
+        }
+        if IsIconic(h).as_bool() {
+            return Some(None);
+        }
+        let mut r = RECT::default();
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, 16).is_err() {
+            let _ = GetWindowRect(h, &mut r);
+        }
+        Some(Some((r.left, r.top)))
+    }
+}
+
+/// Copies the same size of the screen again and again, without making new buffers.
+pub struct Grabber {
+    screen: HDC,
+    mem: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    px: *mut u8,
+    src: (i32, i32),
+    out: (i32, i32),
+    clicked: Option<Instant>,
+}
+
+impl Grabber {
+    /// `src` is the size on screen, `out` the size of the pictures.
+    pub fn new(src: (u32, u32), out: (u32, u32)) -> R<Self> {
+        unsafe {
+            let screen = GetDC(None);
+            let mem = CreateCompatibleDC(Some(screen));
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: out.0 as i32, biHeight: -(out.1 as i32), biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+                ..Default::default()
+            };
+            let mut px: *mut c_void = std::ptr::null_mut();
+            let bmp = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut px, None, 0).map_err(why("Windows could not prepare the recording"))?;
+            let old = SelectObject(mem, bmp.into());
+            SetStretchBltMode(mem, HALFTONE);
+            Ok(Self { screen, mem, bmp, old, px: px as *mut u8, src: (src.0 as i32, src.1 as i32), out: (out.0 as i32, out.1 as i32), clicked: None })
+        }
+    }
+
+    /// Blue, green, red, unused for each pixel.
+    pub fn grab(&mut self, x: i32, y: i32, pointer: bool, clicks: bool) -> &[u8] {
+        unsafe {
+            if self.src == self.out {
+                let _ = BitBlt(self.mem, 0, 0, self.out.0, self.out.1, Some(self.screen), x, y, SRCCOPY | CAPTUREBLT);
+            } else {
+                let _ = StretchBlt(self.mem, 0, 0, self.out.0, self.out.1, Some(self.screen), x, y, self.src.0, self.src.1, SRCCOPY | CAPTUREBLT);
+            }
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let (px, py) = ((p.x - x) * self.out.0 / self.src.0, (p.y - y) * self.out.1 / self.src.1);
+            if clicks {
+                if GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 {
+                    self.clicked = Some(Instant::now());
+                }
+                // Stays a moment, so that a quick click can be seen too.
+                if self.clicked.is_some_and(|t| t.elapsed().as_millis() < 250) {
+                    let pen = CreatePen(PS_SOLID, 4, COLORREF(0x136AFF));
+                    let (old_pen, old_brush) = (SelectObject(self.mem, pen.into()), SelectObject(self.mem, GetStockObject(NULL_BRUSH)));
+                    let _ = Ellipse(self.mem, px - 20, py - 20, px + 20, py + 20);
+                    SelectObject(self.mem, old_pen);
+                    SelectObject(self.mem, old_brush);
+                    let _ = DeleteObject(pen.into());
+                }
+            }
+            if pointer {
+                let mut c = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+                if GetCursorInfo(&mut c).is_ok() && c.flags == CURSOR_SHOWING {
+                    let mut i = ICONINFO::default();
+                    if GetIconInfo(c.hCursor.into(), &mut i).is_ok() {
+                        let _ = DrawIconEx(self.mem, px - i.xHotspot as i32, py - i.yHotspot as i32, c.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
+                        let _ = DeleteObject(i.hbmMask.into());
+                        let _ = DeleteObject(i.hbmColor.into());
+                    }
+                }
+            }
+            let _ = GdiFlush();
+            std::slice::from_raw_parts(self.px, (self.out.0 * self.out.1 * 4) as usize)
+        }
+    }
+}
+
+impl Drop for Grabber {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.mem, self.old);
+            let _ = DeleteObject(self.bmp.into());
+            let _ = DeleteDC(self.mem);
+            ReleaseDC(None, self.screen);
+        }
+    }
+}
+
+/// Keeps Media Foundation running on this thread.
+struct Media {
+    com: bool,
+}
+impl Media {
+    fn start() -> R<Self> {
+        unsafe {
+            let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(why("Windows video support is missing. On Windows N, install the Media Feature Pack"))?;
+            Ok(Self { com })
+        }
+    }
+}
+impl Drop for Media {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = MFShutdown();
+            if self.com {
+                CoUninitialize();
+            }
+        }
+    }
+}
+
+const fn pair(a: u32, b: u32) -> u64 {
+    (a as u64) << 32 | b as u64
+}
+
+fn video_type(kind: &windows::core::GUID, w: u32, h: u32, fps: u32) -> windows::core::Result<IMFMediaType> {
+    unsafe {
+        let t = MFCreateMediaType()?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        t.SetGUID(&MF_MT_SUBTYPE, kind)?;
+        t.SetUINT64(&MF_MT_FRAME_SIZE, pair(w, h))?;
+        t.SetUINT64(&MF_MT_FRAME_RATE, pair(fps, 1))?;
+        t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pair(1, 1))?;
+        t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
+        t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
+        t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
+        t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
+        Ok(t)
+    }
+}
+
+fn audio_type(kind: &windows::core::GUID, bytes_per_second: u32) -> windows::core::Result<IMFMediaType> {
+    unsafe {
+        let t = MFCreateMediaType()?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        t.SetGUID(&MF_MT_SUBTYPE, kind)?;
+        t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)?;
+        t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+        t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes_per_second)?;
+        if *kind == MFAudioFormat_PCM {
+            t.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+        }
+        Ok(t)
+    }
+}
+
+pub struct MfEncoder {
+    writer: IMFSinkWriter,
+    video: u32,
+    audio: Option<u32>,
+    /// Being written here, and renamed when complete
+    part: PathBuf,
+    path: PathBuf,
+    _media: Media, // dropped last
+}
+
+impl MfEncoder {
+    /// Sizes must be even. Times are in units of 100 nanoseconds.
+    pub fn new(path: &Path, w: u32, h: u32, fps: u32, audio: bool) -> R<Self> {
+        let media = Media::start()?;
+        let open = |hardware: bool, audio: bool, part: &Path| -> windows::core::Result<(IMFSinkWriter, u32, Option<u32>)> {
+            unsafe {
+                let mut a = None;
+                MFCreateAttributes(&mut a, 1)?;
+                let a = a.unwrap();
+                a.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware as u32)?;
+                let sw = MFCreateSinkWriterFromURL(&HSTRING::from(part.as_os_str()), None, &a)?;
+                let out = video_type(&MFVideoFormat_H264, w, h, fps)?;
+                out.SetUINT32(&MF_MT_AVG_BITRATE, super::bitrate(w, h, fps))?;
+                out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32)?;
+                // A full picture each second, so that jumping in the video is quick.
+                out.SetUINT32(&MF_MT_MAX_KEYFRAME_SPACING, fps)?;
+                let video = sw.AddStream(&out)?;
+                let input = video_type(&MFVideoFormat_NV12, w, h, fps)?;
+                input.SetUINT32(&MF_MT_DEFAULT_STRIDE, w)?;
+                sw.SetInputMediaType(video, &input, None)?;
+                let audio = if audio {
+                    let i = sw.AddStream(&audio_type(&MFAudioFormat_AAC, 16000)?)?;
+                    sw.SetInputMediaType(i, &audio_type(&MFAudioFormat_PCM, 192000)?, None)?;
+                    Some(i)
+                } else {
+                    None
+                };
+                sw.BeginWriting()?;
+                Ok((sw, video, audio))
+            }
+        };
+        // Some graphics drivers refuse certain sizes: the software encoder takes them all. Without a sound encoder, a silent video is better than none.
+        // Each try has its own file, because Windows can keep the file of a failed one open for a while.
+        let mut error = None;
+        for (i, (hardware, audio)) in [(true, audio), (false, audio), (false, false)].into_iter().enumerate() {
+            let part = path.with_extension(format!("part{i}.mp4"));
+            match open(hardware, audio, &part) {
+                Ok((writer, video, audio)) => return Ok(Self { writer, video, audio, part, path: path.into(), _media: media }),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&part);
+                    error.get_or_insert(e);
+                }
+            }
+        }
+        Err(why("Windows could not start the video encoder")(error.unwrap()))
+    }
+
+    pub fn has_audio(&self) -> bool {
+        self.audio.is_some()
+    }
+
+    fn write(&self, stream: u32, data: &[u8], time: i64, length: i64) -> R<()> {
+        unsafe {
+            let go = || -> windows::core::Result<()> {
+                let b = MFCreateMemoryBuffer(data.len() as u32)?;
+                let mut p = std::ptr::null_mut();
+                b.Lock(&mut p, None, None)?;
+                std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+                b.Unlock()?;
+                b.SetCurrentLength(data.len() as u32)?;
+                let s = MFCreateSample()?;
+                s.AddBuffer(&b)?;
+                s.SetSampleTime(time)?;
+                s.SetSampleDuration(length)?;
+                self.writer.WriteSample(stream, &s)
+            };
+            go().map_err(why("Windows could not write the video"))
+        }
+    }
+
+    pub fn video(&mut self, nv12: &[u8], time: i64, length: i64) -> R<()> {
+        self.write(self.video, nv12, time, length)
+    }
+
+    /// Left and right, 48 000 times a second.
+    pub fn audio(&mut self, pcm: &[i16], time: i64) -> R<()> {
+        let Some(i) = self.audio else { return Ok(()) };
+        let bytes = unsafe { std::slice::from_raw_parts(pcm.as_ptr() as *const u8, pcm.len() * 2) };
+        self.write(i, bytes, time, pcm.len() as i64 / 2 * 10_000_000 / 48000)
+    }
+
+    pub fn finish(self) -> R<()> {
+        let Self { writer, part, path, _media, .. } = self;
+        unsafe { writer.Finalize() }.map_err(why("Windows could not finish the video"))?;
+        drop(writer);
+        for _ in 0..20 {
+            if std::fs::rename(&part, &path).is_ok() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::fs::copy(&part, &path).map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+/// Writes the part from `a` to `b` (100 ns) as a new file. `w` and `h` are the size of the picture.
+pub fn trim(from: &Path, to: &Path, w: u32, h: u32, fps: u32, a: i64, b: i64) -> R<()> {
+    let _media = Media::start()?;
+    const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+    const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+    let fail = why("Windows could not read the video");
+    unsafe {
+        let r = MFCreateSourceReaderFromURL(&HSTRING::from(from.as_os_str()), None).map_err(&fail)?;
+        let t = MFCreateMediaType().map_err(&fail)?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(&fail)?;
+        t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(&fail)?;
+        r.SetCurrentMediaType(VIDEO, None, &t).map_err(&fail)?;
+        let sound = audio_type(&MFAudioFormat_PCM, 192000).and_then(|t| r.SetCurrentMediaType(AUDIO, None, &t)).is_ok();
+        let mut out = super::Encoder::new(to, w, h, fps, sound)?;
+        // Starts at the full picture before `a`. What comes before `a` is read and left out.
+        r.SetCurrentPosition(&windows::core::GUID::zeroed(), &a.into()).map_err(&fail)?;
+        let (mut video_done, mut audio_done) = (false, !sound);
+        let mut started = false;
+        let mut clean = vec![0u8; (w * h * 3 / 2) as usize];
+        while !(video_done && audio_done) {
+            let (mut stream, mut flags, mut time, mut sample) = (0u32, 0u32, 0i64, None);
+            r.ReadSample(MF_SOURCE_READER_ANY_STREAM.0 as u32, 0, Some(&mut stream), Some(&mut flags), Some(&mut time), Some(&mut sample)).map_err(&fail)?;
+            let is_video = r.GetCurrentMediaType(stream).and_then(|t| t.GetGUID(&MF_MT_MAJOR_TYPE)).map_err(&fail)? == MFMediaType_Video;
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 || time >= b {
+                if is_video {
+                    video_done = true;
+                } else {
+                    audio_done = true;
+                }
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 == 0 {
+                    r.SetStreamSelection(stream, false).map_err(&fail)?;
+                }
+                continue;
+            }
+            let Some(sample) = sample else { continue };
+            let length = sample.GetSampleDuration().unwrap_or(10_000_000 / fps as i64);
+            if time + length <= a {
+                continue;
+            }
+            let buf = sample.ConvertToContiguousBuffer().map_err(&fail)?;
+            let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+            buf.Lock(&mut p, None, Some(&mut n)).map_err(&fail)?;
+            let data = std::slice::from_raw_parts(p, n as usize);
+            let result = if is_video {
+                // Decoders add rows and columns, for example 1088 rows for 1080.
+                let t = r.GetCurrentMediaType(stream).map_err(&fail)?;
+                let size = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(pair(w, h));
+                let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or((size >> 32) as u32) as usize;
+                let rows = n as usize * 2 / 3 / stride.max(1);
+                if stride >= w as usize && rows >= h as usize {
+                    let (w, h) = (w as usize, h as usize);
+                    for y in 0..h {
+                        clean[y * w..][..w].copy_from_slice(&data[y * stride..][..w]);
+                    }
+                    for y in 0..h / 2 {
+                        clean[(h + y) * w..][..w].copy_from_slice(&data[(rows + y) * stride..][..w]);
+                    }
+                    // A seek may land a little late. The first picture then covers the gap.
+                    let one = 10_000_000 / fps as i64;
+                    let mut at = 0;
+                    while !started && at + one / 2 < time - a {
+                        out.video(&clean, at, one)?;
+                        at += one;
+                    }
+                    started = true;
+                    out.video(&clean, (time - a).max(0), length)
+                } else {
+                    Err("Windows gave a video picture of another size".into())
+                }
+            } else {
+                // Cut at the exact sample.
+                let skip = ((a - time).max(0) * 48000 / 10_000_000) as usize * 4;
+                let keep = ((b - time) * 48000 / 10_000_000) as usize * 4;
+                let part = &data[skip.min(data.len())..keep.min(data.len())];
+                let pcm: Vec<i16> = part.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+                if pcm.is_empty() { Ok(()) } else { out.audio(&pcm, (time - a).max(0)) }
+            };
+            let _ = buf.Unlock();
+            result?;
+        }
+        out.finish()
+    }
+}
+
+/// Lets the capture screen show the window that will be recorded.
+pub fn to_front(id: i64) {
+    unsafe {
+        let _ = SetForegroundWindow(HWND(id as *mut c_void));
+    }
+}
+
+

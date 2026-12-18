@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Ovisha Snip",
+  "version": "0.4.0",
+  "identifier": "com.ovishatech.snip",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' blob: data: snip: http://snip.localhost; media-src 'self' blob: snip: http://snip.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost snip: http://snip.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Ovisha Technologies",
+    "homepage": "https://github.com/sh2124/ovisha-snip",
+    "license": "MIT",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "template": "installer/installer.nsi",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    },
+    "copyright": "© 2026 Ovisha Technologies",
+    "shortDescription": "Snips, recordings and guides"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg0NTY1NzJCRDk5NjBFQzYKUldUR0RwYlpLMWRXaEQxL1luMG1kS05Ickw0WTlWdk9MTCttWWhVbGlpckh6UCtTZEovTHlHaDMK",
+      "endpoints": [
+        "https://github.com/sh2124/ovisha-snip/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
+    }
+  }
+}

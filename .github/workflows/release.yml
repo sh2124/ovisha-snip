@@ -1,0 +1,53 @@
+# Builds the installer when a version tag is pushed, and publishes it for the app's auto update.
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # to publish the release
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Check the version
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then echo "::error::The tag is $GITHUB_REF_NAME but the app says $VERSION"; exit 1; fi
+
+      - name: Check the secret
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::Add the secret TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
+
+      - run: npm ci
+
+      - name: Build and sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: npx tauri build --config src-tauri/release.conf.json
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/latest.mjs src-tauri/target/release/bundle/nsis "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" out
+          # Published in one go, so that the app never sees half a release.
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Ovisha Snip ${GITHUB_REF_NAME#v}" --notes "Download the file that ends in setup.exe and open it. If you already have Ovisha Snip, it updates by itself."

@@ -1,0 +1,170 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { ACTIONS, FLOAT_ACTIONS, keyText } from './actions'
+import { call, run, useEvent, useUpdate, type Settings } from './api'
+import { Icon, type IconName } from './Icon'
+import { Switch } from './Switch'
+
+type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
+type Tab = 'general' | 'record' | 'keys' | 'float' | 'privacy'
+const TABS: [Tab, string, IconName][] = [['general', 'General', 'set'], ['record', 'Recording', 'record'], ['keys', 'Shortcuts', 'keys'], ['float', 'Floating button', 'float'], ['privacy', 'Privacy', 'shield']]
+const INSIDE: [string, string][] = [['1 to 6', 'Change mode while capturing'], ['Esc', 'Cancel a capture or close the clipboard'], ['↑ ↓ Enter', 'Choose an item in the clipboard and copy it'], ['Delete', 'Remove the chosen clipboard item or shape'], ['A, B, N, X', 'Arrow, box, note and blur in Mark up'], ['Ctrl + Z', 'Undo in Mark up']]
+const appName = (exe: string) => { const n = exe.replace(/\.exe$/i, ''); return n[0].toUpperCase() + n.slice(1) }
+
+type Press = Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'code'>
+const held = (e: Press) => [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean) as string[]
+/** Turns a key press into text like `Alt+Shift+S`, or null when it cannot be a shortcut. */
+function readKeys(e: Press): string | null {
+  const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : /^F\d{1,2}$|^PrintScreen$|^Space$/.test(e.code) ? e.code : null
+  const mods = held(e)
+  if (!key || (!mods.length || (mods.length === 1 && mods[0] === 'Shift')) && !/^F\d|^Print/.test(key)) return null
+  return [...mods, key].join('+')
+}
+
+const Caps = ({ k }: { k: string }) => <span className="caps">{keyText(k).split(' + ').map((x) => <kbd key={x}>{x}</kbd>)}</span>
+
+const megabytes = (b: number) => b < 1e6 ? 'less than 1 MB' : b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(1)} GB`
+
+export function SettingsView({ active }: { active: boolean }) {
+  const [set, setSet] = useState<Settings | null>(null)
+  const [defaults, setDefaults] = useState<Settings | null>(null)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [tab, setTab] = useState<Tab>('general')
+  const [rec, setRec] = useState<string | null>(null)
+  const [now, setNow] = useState<string[]>([])
+  const [apps, setApps] = useState<string[] | null>(null)
+  const [used, setUsed] = useState<number | null>(null)
+  const [fail, setFail] = useState('')
+  const update = useUpdate()
+  const first = useRef(true)
+  const load = useCallback(async () => {
+    const r = await call<{ settings: Settings; defaults: Settings; keyErrors: Record<string, string>; tab: Tab | '' }>('get_settings')
+    setSet(r.settings); setDefaults(r.defaults); setErrors(r.keyErrors)
+    if (first.current && r.tab) setTab(r.tab)
+    first.current = false
+  }, [])
+  useEffect(() => { load() }, [load])
+  useEffect(() => { if (active) call<number>('storage').then(setUsed, () => {}) }, [active])
+  useEvent('settings', load)
+  useEvent('tab', (t) => setTab(t as Tab))
+
+  const save = (v: Partial<Settings>) => {
+    const next = { ...set!, ...v }
+    setSet(next); setFail('')
+    return call('set_settings', { settings: next }).catch((e) => { setFail(String(e)); load() })
+  }
+  const stop = useCallback(() => { setRec(null); setNow([]); call('pause_keys', { on: false }).then(load) }, [load])
+
+  // Listens to the whole window while a new shortcut is being pressed.
+  useEffect(() => {
+    if (!rec || !set) return
+    const key = (e: KeyboardEvent) => {
+      e.preventDefault(); e.stopPropagation()
+      setNow(held(e))
+      // Windows reports Print Screen only when it is let go.
+      if (e.type === 'keyup' && e.code !== 'PrintScreen') return
+      if (e.code === 'Escape') return stop()
+      const k = readKeys(e)
+      if (!k) return
+      const used = ACTIONS.find((a) => a.id !== rec && set.keys[a.id] === k)
+      const keys = { ...set.keys, [rec]: k }
+      if (used) keys[used.id] = ''
+      save({ keys }).then(() => { stop(); if (used) setFail(`${keyText(k)} was used for “${used.label}”. That action has no shortcut now.`) })
+    }
+    addEventListener('keydown', key, true); addEventListener('keyup', key, true); addEventListener('blur', stop)
+    return () => { removeEventListener('keydown', key, true); removeEventListener('keyup', key, true); removeEventListener('blur', stop) }
+  })
+  if (!set || !defaults) return null
+
+  const flag = (id: Flag, label: string, hint?: string) => (
+    <div className="row"><div><b>{label}</b>{hint && <small>{hint}</small>}</div><Switch label={label} on={set[id]} flip={() => save({ [id]: !set[id] })} /></div>
+  )
+  const group = (title: string | null, body: ReactNode, foot?: string) => <section>{title && <h2>{title}</h2>}<div className="card">{body}</div>{foot && <small>{foot}</small>}</section>
+  const changed = ACTIONS.some((a) => set.keys[a.id] !== defaults.keys[a.id])
+
+  return (
+    <div className="settings">
+      <nav aria-label="Settings">
+        {TABS.map(([id, label, icon]) => <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => { setTab(id); setFail('') }}><Icon name={icon} />{label}</button>)}
+      </nav>
+      <div className="page">
+        {fail && <p className="alert" role="alert">{fail}</p>}
+
+        {tab === 'general' && <>
+          {group('Keep in history', <>
+            {flag('saveSnips', 'Snips')}
+            {flag('saveText', 'Copied text', 'When off, copy and paste still works. Only the history skips it.')}
+            {flag('saveImages', 'Pictures from other apps')}
+            <div className="row"><div><b>Number of items</b><small>The oldest go first. Pinned items always stay.</small></div>
+              <div className="seg">{[25, 50, 100, 500].map((n) => <button key={n} aria-pressed={set.limit === n} onClick={() => save({ limit: n })}>{n}</button>)}</div></div>
+            <div className="row"><div><b>Space used</b></div><span className="value">{used == null ? '' : megabytes(used)}</span></div>
+          </>)}
+          {group('After a snip or recording', flag('saveFile', 'Also save as a file', 'In Pictures or Videos, in the Ovisha Snip folder'))}
+          {group('Windows', flag('startWithWindows', 'Start with Windows'))}
+          {update && group('Updates', <>
+            {flag('autoUpdate', 'Update by itself', 'Downloads new versions in the background')}
+            <div className="row"><div><b>Version {update.current}</b>{update.stage && <small role="status">{{ checking: 'Looking for a new version', latest: 'You have the newest version', ready: `Version ${update.version} is ready`, failed: 'Could not reach the update server. Try again later.' }[update.stage]}</small>}</div>
+              {update.stage === 'ready' ? <button className="pill primary" onClick={() => call('install_update').catch((e) => setFail(String(e)))}>Restart and update</button>
+                : <button className="pill" disabled={update.stage === 'checking'} onClick={() => run('check_update')}>Check now</button>}</div>
+          </>)}
+        </>}
+
+        {tab === 'record' && <>
+          {group('Sound', <>
+            {flag('recSystem', 'Computer sound')}
+            {flag('recMic', 'Microphone')}
+          </>, 'You can also change these on the bar before you start.')}
+          {group('Mouse', <>
+            {flag('recPointer', 'Show the pointer')}
+            {flag('recClicks', 'Show a ring on clicks')}
+          </>)}
+          <p className="plain">Videos are MP4, 30 frames a second. Full HD takes about 30 MB a minute.</p>
+        </>}
+
+        {tab === 'keys' && <>
+          {group('Anywhere in Windows', ACTIONS.map((a) => (
+            <div className="row key" key={a.id}>
+              <Icon name={a.icon} />
+              <div><b>{a.label}</b>{errors[a.id] && <small className="bad">{errors[a.id]}</small>}</div>
+              <button className="keys" aria-label={`Change the shortcut for ${a.label}`} aria-pressed={rec === a.id}
+                onClick={() => { if (rec) return stop(); setFail(''); run('pause_keys', { on: true }); setRec(a.id) }}>
+                {rec === a.id ? (now.length ? <Caps k={now.join('+')} /> : 'Press new keys') : set.keys[a.id] ? <Caps k={set.keys[a.id]} /> : 'Add'}
+              </button>
+              <button className="icon" aria-label={`Remove the shortcut for ${a.label}`} title="Remove shortcut" disabled={!set.keys[a.id] || !!rec} onClick={() => save({ keys: { ...set.keys, [a.id]: '' } }).then(load)}><Icon name="x" /></button>
+            </div>
+          )), 'Click a shortcut, then press the new keys. Esc cancels.')}
+          <button className="soft" disabled={!changed} onClick={() => save({ keys: defaults.keys }).then(load)}>Reset all shortcuts</button>
+          {group('Inside Ovisha Snip', INSIDE.map(([k, what]) => <div className="row key" key={k}><div>{what}</div><span className="caps"><kbd>{k}</kbd></span></div>))}
+        </>}
+
+        {tab === 'float' && <>
+          {group(null, flag('floatOn', 'Show the floating button', 'Click it for a new snip. Point at it for more. Drag it anywhere.'))}
+          {set.floatOn && <>
+            {group('Buttons', <>
+              <div className="preview"><span className={`float open ${set.floatVertical ? 'down' : 'right'}`}><span className="pillbox"><span className="main"><Icon name="area" /><i /></span>{FLOAT_ACTIONS.filter((a) => set.floatButtons.includes(a.id)).map((a) => <span key={a.id}><Icon name={a.icon} /></span>)}<span className="off"><Icon name="x" /></span></span></span></div>
+              {FLOAT_ACTIONS.map((a) => (
+                <div className="row key" key={a.id}><Icon name={a.icon} /><div><b>{a.label}</b></div>
+                  <Switch label={a.label} on={set.floatButtons.includes(a.id)} flip={() => save({ floatButtons: set.floatButtons.includes(a.id) ? set.floatButtons.filter((x) => x !== a.id) : [...set.floatButtons, a.id] })} /></div>
+              ))}
+            </>)}
+            {group('Look', <>
+              <div className="row"><div><b>Opens</b></div><div className="seg"><button aria-pressed={!set.floatVertical} onClick={() => save({ floatVertical: false })}>Sideways</button><button aria-pressed={set.floatVertical} onClick={() => save({ floatVertical: true })}>Up or down</button></div></div>
+              {flag('floatFade', 'See-through when not in use')}
+            </>)}
+          </>}
+        </>}
+
+        {tab === 'privacy' && <>
+          {group('Never save from these apps', <div className="chips">
+            {set.blocked.map((b) => <button key={b} aria-label={`Remove ${appName(b)}`} onClick={() => save({ blocked: set.blocked.filter((x) => x !== b) })}>{appName(b)}<Icon name="x" /></button>)}
+            {!apps && <button className="dash" onClick={async () => setApps(await call<string[]>('running_apps'))}><Icon name="plus" />Add app</button>}
+          </div>, 'Copying still works in these apps. Nothing from them is kept.')}
+          {apps && group('Choose an app that is open now', <div className="chips">
+            {apps.filter((a) => !set.blocked.includes(a)).map((a) => <button key={a} onClick={() => { save({ blocked: [...set.blocked, a] }); setApps(null) }}>{appName(a)}</button>)}
+            <button className="dash" onClick={() => setApps(null)}>Cancel</button>
+          </div>)}
+          <p className="plain">Your history stays on this computer. Nothing is uploaded.</p>
+        </>}
+      </div>
+    </div>
+  )
+}

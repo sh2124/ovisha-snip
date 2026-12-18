@@ -1,0 +1,79 @@
+# Ovisha Snip
+
+Snipping tool, screen recorder, mark up, guide builder and clipboard history for Windows 10 and 11. Built with Rust (Tauri 2) and React.
+
+![Mark up, video, guide and slides](docs/screens.png)
+
+## Download
+
+Get the file that ends in `setup.exe` from the [newest release](https://github.com/sh2124/ovisha-snip/releases/latest). It updates by itself after that.
+
+## Run it from the code
+
+Needs Rust (MSVC), Node 20 or newer and the Visual Studio C++ build tools.
+
+    npm install
+    npm run app:dev      # run while developing
+    npm run app:build    # makes the installer in src-tauri/target/release/bundle/nsis
+
+## Releases and auto update
+
+The app looks for new versions in the releases of this repository, shortly after it starts and then every six hours.
+
+Set up once: in the repository settings, under Secrets and variables, Actions, add the secret `TAURI_SIGNING_PRIVATE_KEY` with the content of `ovisha-snip-update.key`.
+
+For every new version, commit your work and run:
+
+    npm run release 0.4.1
+
+GitHub builds, signs and publishes it.
+
+Never commit `ovisha-snip-update.key`. Installed apps accept only updates signed with it: if it is lost they can no longer update, and anyone who has it could sign an update.
+
+If you make your own version from this code, change `identifier`, `pubkey` and `endpoints` in `src-tauri/tauri.conf.json`.
+
+## Tests
+
+    cd src-tauri
+    cargo test -- --test-threads=1
+
+On Windows these also check real screen capture and the real clipboard, so they replace what is on your clipboard.
+
+## Where things are
+
+| File | What it does |
+|---|---|
+| `src-tauri/src/platform/windows.rs` | Screen capture, window list, clipboard watching, text recognition |
+| `src-tauri/src/platform/linux.rs` | Stand-in used only for development on Linux |
+| `src-tauri/src/store.rs` | History and settings (SQLite and PNG files) |
+| `src-tauri/src/shot.rs` | Cutting the snip out of the frozen screen |
+| `src-tauri/src/lib.rs` | Windows, shortcuts, tray and the actions the screens call |
+| `src-tauri/src/rec.rs`, `record.rs`, `audio.rs` | Recording: the bar, the timing, the sound |
+| `src-tauri/src/platform/windows_video.rs` | Screen frames, and MP4 writing and trimming with Windows Media Foundation |
+| `src-tauri/src/platform/linux_video.rs` | Stand-in for development, uses ffmpeg |
+| `src-tauri/src/anim.rs` | GIF writing |
+| `src-tauri/src/guide.rs` | Guides |
+| `src-tauri/src/update.rs` | Auto update |
+| `src-tauri/installer/screens.nsh` | The screens of the installer and uninstaller |
+| `src/Tabs.tsx` | The main window and its tabs |
+| `src/Library.tsx`, `src/Video.tsx`, `src/Guide.tsx` | Library, video and guide tabs |
+| `src/export.ts` | Guides as PDF, Word, PowerPoint and web page |
+| `src/Rec.tsx` | Recording bar and the line around the area |
+| `src/Overlay.tsx` | Capture screen |
+| `src/Panel.tsx` | Clipboard |
+| `src/Editor.tsx`, `src/draw.ts` | Mark up. `draw.ts` draws both the screen and the finished picture |
+| `src/FloatButton.tsx` | Floating button |
+| `src/Settings.tsx` | Settings, including the shortcut editor |
+| `src/actions.ts` | Actions for shortcuts and the floating button. Keep it the same as `ACTIONS` in `store.rs` |
+
+## Data
+
+Everything stays on the computer, in `%LOCALAPPDATA%\com.ovishatech.snip`. The untouched snip is kept next to the marked-up one, so blurred details are still in the original there until the snip is removed.
+
+## Renaming
+
+Change `productName` and `identifier` in `src-tauri/tauri.conf.json`, then search for `Ovisha Snip`. A new identifier starts with an empty history.
+
+## License
+
+[MIT](LICENSE). The installer script in `src-tauri/installer/installer.nsi` comes from [Tauri](https://github.com/tauri-apps/tauri), which is licensed under MIT or Apache 2.0.
