@@ -1,0 +1,65 @@
+import type { Worker } from 'tesseract.js'
+import worker from 'tesseract.js/dist/worker.min.js?url'
+import core from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
+import eng from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url'
+import hin from '@tesseract.js-data/hin/4.0.0_best_int/hin.traineddata.gz?url'
+import mar from '@tesseract.js-data/mar/4.0.0_best_int/mar.traineddata.gz?url'
+import { call, type Settings } from './api'
+import { real, textOf, type Word } from './words'
+
+// Reads text in pictures with Tesseract. Everything happens inside the app, also without internet.
+const BUILT_IN: Record<string, string> = { eng, hin, mar }
+let ready: { key: string; worker: Promise<Worker> } | null = null
+let rest = 0
+
+function close() {
+  ready?.worker.then((w) => w.terminate(), () => {})
+  ready = null
+}
+
+async function open(codes: string[]) {
+  const { createWorker, OEM, PSM } = await import('tesseract.js')
+  const urls: string[] = []
+  const url = (parts: BlobPart[], type = '') => { const u = URL.createObjectURL(new Blob(parts, { type })); urls.push(u); return u }
+  const files = Object.fromEntries(await Promise.all(codes.map(async (code) => [code, url([BUILT_IN[code] ? await (await fetch(BUILT_IN[code])).arrayBuffer() : await call<ArrayBuffer>('language', { code })])])))
+  // One file with everything in it, because a worker cannot load files of the app in every browser.
+  const here = `{ const files = ${JSON.stringify(files)}, get = self.fetch; self.fetch = (u) => get(files[String(u).match(/(\\w+)\\.traineddata/)?.[1]] ?? u) }\n`
+  const [a, b] = await Promise.all([core, worker].map(async (u) => (await fetch(u)).text()))
+  const all = url([here, a, '\n;', b], 'text/javascript')
+  const w = await new Promise<Worker>((ok, no) => {
+    setTimeout(() => no('it took too long'), 30000)
+    createWorker(codes, OEM.LSTM_ONLY, { workerPath: all, workerBlobURL: false, langPath: 'https://language.invalid', cacheMethod: 'none', errorHandler: no }).then(ok, no)
+  }).finally(() => urls.forEach((u) => URL.revokeObjectURL(u)))
+  await w.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT })
+  return w
+}
+
+async function lines(img: HTMLImageElement | ImageBitmap): Promise<Word[][]> {
+  const { settings } = await call<{ settings: Settings }>('get_settings'), key = settings.languages.join('+')
+  if (ready?.key !== key) { close(); ready = { key, worker: open(settings.languages) } }
+  let w: Worker
+  try { w = await ready!.worker } catch (e) { ready = null; throw typeof e === 'string' && e.startsWith('A language') ? e : `The text reader could not start: ${e}` }
+  // Small letters are read better when they are larger.
+  const iw = img.width, ih = img.height, up = Math.min(2, Math.sqrt(9e6 / (iw * ih)), 5000 / Math.max(iw, ih))
+  const c = document.createElement('canvas'), g = c.getContext('2d')!
+  c.width = Math.round(iw * up); c.height = Math.round(ih * up)
+  g.imageSmoothingQuality = 'high'
+  g.drawImage(img, 0, 0, c.width, c.height)
+  const { data } = await w.recognize(c, {}, { blocks: true, text: false })
+  return real((data.blocks ?? []).flatMap((b) => b.paragraphs).flatMap((p) => p.lines).map((l) => l.words.map((x) => ({ text: x.text, sure: x.confidence, x: x.bbox.x0 / up, y: x.bbox.y0 / up, w: (x.bbox.x1 - x.bbox.x0) / up, h: (x.bbox.y1 - x.bbox.y0) / up }))))
+}
+
+/** Lines of words, with their places in the picture. */
+export async function read(img: HTMLImageElement | ImageBitmap) {
+  clearTimeout(rest)
+  // The reader needs a lot of memory, so it goes away when nobody uses it.
+  try { return await lines(img) } finally { rest = window.setTimeout(close, 120000) }
+}
+
+/** "Copy text" from the screen: the Rust side has the picture and wants the text. */
+export async function readJob() {
+  try {
+    const img = await createImageBitmap(new Blob([await call<ArrayBuffer>('text_job')], { type: 'image/png' }))
+    await call('text_done', { text: textOf(await read(img)), error: '' })
+  } catch (e) { await call('text_done', { text: '', error: String(e) }).catch(() => {}) }
+}

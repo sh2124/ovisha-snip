@@ -8,9 +8,13 @@ export const ACTIONS: { id: string; label: string; icon: IconName }[] = [
   { id: 'free', label: 'Snip freeform', icon: 'free' },
   { id: 'repeat', label: 'Repeat last area', icon: 'repeat' },
   { id: 'record', label: 'Record the screen', icon: 'record' },
+  { id: 'steps', label: 'Make a guide from clicks', icon: 'steps' },
+  { id: 'scroll', label: 'Scrolling capture', icon: 'scroll' },
+  { id: 'pin', label: 'Pin last snip to the screen', icon: 'front' },
   { id: 'text', label: 'Copy text from screen', icon: 'text' },
   { id: 'color', label: 'Pick a color', icon: 'color' },
   { id: 'panel', label: 'Open clipboard', icon: 'clip' },
+  { id: 'replies', label: 'Saved replies', icon: 'reply' },
   { id: 'home', label: 'Open Ovisha Snip', icon: 'home' },
   { id: 'float', label: 'Show or hide floating button', icon: 'float' },
 ]

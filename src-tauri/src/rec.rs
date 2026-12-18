@@ -7,11 +7,14 @@ use tauri::http::Response;
 pub struct Rec {
     target: Target,
     control: Arc<Control>,
-    /// `ready`, `on` or `saving`
+    /// `ready`, `on`, `steps` (making a guide from clicks) or `saving`
     stage: &'static str,
+    /// Saved moments, or steps
     frames: u32,
     note: String,
 }
+
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// The control bar, shadow included.
 const BAR: (f64, f64) = (308.0, 64.0);
@@ -57,7 +60,8 @@ fn tell(app: &AppHandle) {
 
 /// The person chose what to record. Shows the line around it and the bar with Start.
 #[tauri::command(async)]
-pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Option<i64>) -> R<()> {
+pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Option<i64>, scroll: Option<bool>) -> R<()> {
+    let scroll = scroll == Some(true);
     let t = {
         let a = app.state::<App>();
         let g = a.session.lock().unwrap();
@@ -69,12 +73,14 @@ pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Op
     };
     let full = t.full;
     // Set first, so that the floating button does not come back when the capture screen closes.
-    *app.state::<App>().rec.lock().unwrap() = Some(Rec { target: t.clone(), control: Arc::default(), stage: "ready", frames: 0, note: String::new() });
+    let control: Arc<Control> = Arc::default();
+    *app.state::<App>().rec.lock().unwrap() = Some(Rec { target: t.clone(), control: control.clone(), stage: if scroll { "scroll" } else { "ready" }, frames: 0, note: String::new() });
     end(&app);
     if let Some(id) = window {
         platform::to_front(id);
     }
-    if !full {
+    // Only on Windows is the window with the line hollow. Elsewhere it would catch the wheel.
+    if !full && (cfg!(windows) || !scroll) {
         place_frame(&app, t.x, t.y, &t);
         if let Some(w) = app.get_webview_window("frame") {
             let _ = w.show();
@@ -86,6 +92,10 @@ pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Op
     }
     tell(&app);
     place_bar(&app, &t);
+    if scroll {
+        scrolling(&app, t, control);
+        return Ok(());
+    }
     // The line goes with a window that is moved.
     if let Some(id) = window {
         std::thread::spawn(move || {
@@ -135,9 +145,15 @@ pub fn rec_do(app: AppHandle, what: String, a: State<App>) -> R<()> {
         "stop" => {
             stop(&app);
         }
-        "cancel" => close(&app),
+        "cancel" => {
+            // Also ends the watching of clicks.
+            if let Some(r) = a.rec.lock().unwrap().as_ref() {
+                r.control.stop.store(true, SeqCst);
+            }
+            close(&app)
+        }
         _ => {
-            if let Some(r) = a.rec.lock().unwrap().as_ref().filter(|r| r.stage == "on") {
+            if let Some(r) = a.rec.lock().unwrap().as_ref().filter(|r| r.stage == "on" || r.stage == "steps") {
                 match what.as_str() {
                     "pause" => drop(r.control.paused.fetch_xor(true, SeqCst)),
                     _ => r.control.grab.store(true, SeqCst),
@@ -162,7 +178,7 @@ pub fn stop(app: &AppHandle) -> bool {
         let a = app.state::<App>();
         let mut g = a.rec.lock().unwrap();
         let Some(r) = g.as_mut() else { return false };
-        if r.stage == "on" {
+        if r.stage == "on" || r.stage == "steps" || r.stage == "scroll" {
             r.stage = "saving";
             r.control.stop.store(true, SeqCst);
         }
@@ -178,6 +194,7 @@ pub fn stop(app: &AppHandle) -> bool {
 }
 
 pub fn finish_and_quit(app: &AppHandle) {
+    QUITTING.store(true, SeqCst);
     let app = app.clone();
     std::thread::spawn(move || {
         stop(&app);
@@ -221,9 +238,12 @@ fn start(app: &AppHandle) {
             Ok(id) => {
                 let a = app.state::<App>();
                 let _ = copy_video(&app, id);
+                let first = a.store.lock().unwrap().file(id, "thumb");
+                let wait = image::open(first).map_or(Duration::ZERO, |i| crate::fly::fly(&app, &i.to_rgba8(), target.x, target.y, target.w, target.h));
                 let saved = a.settings().save_file && save_to_videos(&app, id).is_ok();
                 let body = if saved { "Also saved in your Videos folder." } else { "Ready to paste as a file." };
-                toast(&app, Toast { title: "Recording copied.".into(), body: body.into(), id: Some(id), button: "Open".into(), count: None }, 6);
+                std::thread::sleep(wait);
+                toast(&app, Toast { title: "Recording copied.".into(), body: body.into(), id: Some(id), button: "Open".into(), ..Default::default() }, 6);
             }
             Err(e) => say(&app, "Recording failed.", &e),
         }
@@ -409,4 +429,131 @@ pub fn gif_end(app: AppHandle, win: WebviewWindow, save: bool, a: State<App>) ->
     a.current.store(0, SeqCst);
     changed(&app);
     Ok(true)
+}
+
+// ---------- scrolling capture ----------
+
+fn scrolling(app: &AppHandle, t: Target, control: Arc<Control>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // The mouse is busy, so Esc also says that it is enough.
+        let enough = control.clone();
+        let _ = app.global_shortcut().on_shortcut("Escape", move |_, _, e| {
+            if e.state == ShortcutState::Pressed {
+                enough.stop.store(true, SeqCst);
+            }
+        });
+        let r = crate::scroll::run(&t, &control, |h| {
+            if let Some(r) = app.state::<App>().rec.lock().unwrap().as_mut() {
+                r.frames = h as u32;
+            }
+            tell(&app);
+        });
+        let _ = app.global_shortcut().unregister("Escape");
+        let kept = app.state::<App>().rec.lock().unwrap().is_some();
+        if !kept {
+            return;
+        }
+        close(&app);
+        let r = r.and_then(|img| take_picture(&app, img, Some((t.x, t.y)), (t.w, t.h)));
+        if let Err(e) = r {
+            say(&app, "That did not work.", &e);
+        }
+    });
+}
+
+// ---------- a guide from clicks ----------
+
+/// Every click becomes a step with a picture, until the person chooses Done.
+pub fn start_steps(app: &AppHandle) {
+    let a = app.state::<App>();
+    let Some(m) = cursor_monitor(app) else { return };
+    let t = Target { x: m.position().x, y: m.position().y, w: m.size().width, h: m.size().height, window: None, shift: (0, 0), full: true };
+    let control: Arc<Control> = Arc::default();
+    {
+        let mut g = a.rec.lock().unwrap();
+        if g.is_some() {
+            return;
+        }
+        *g = Some(Rec { target: t.clone(), control: control.clone(), stage: "steps", frames: 0, note: String::new() });
+    }
+    hide(app, "float");
+    hide(app, "panel");
+    hide(app, "toast");
+    tell(app);
+    place_bar(app, &t);
+
+    let (tx, rx) = std::sync::mpsc::channel::<platform::Click>();
+    let stop: Arc<AtomicBool> = Arc::default();
+    let (watching, blocked, h) = (stop.clone(), a.settings().blocked, app.clone());
+    std::thread::spawn(move || {
+        let sender = tx;
+        if let Err(e) = platform::watch_clicks(watching, blocked, move |c| drop(sender.send(c))) {
+            let _ = rec_do(h.clone(), "cancel".into(), h.state());
+            say(&h, "Clicks could not be captured.", &e);
+        }
+    });
+
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut steps: Vec<crate::store::Step> = vec![];
+        let mut last: Option<((i32, i32), bool, std::time::Instant, String, platform::What)> = None;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(c) => {
+                    if control.paused.load(SeqCst) || (cfg!(not(windows)) && ours(&app, c.screen)) {
+                        continue;
+                    }
+                    // The second half of a double click belongs to the step that is already there.
+                    if let (Some((p, right, at, name, what)), Some(s)) = (&last, steps.last_mut()) {
+                        if !c.right && !right && c.at.duration_since(*at) < Duration::from_millis(500) && (p.0 - c.screen.0).abs() + (p.1 - c.screen.1).abs() < 8 {
+                            s.title = crate::guide::words(name, *what, "Double-click");
+                            last = None;
+                            continue;
+                        }
+                    }
+                    match crate::guide::step_from(&app, &c) {
+                        Ok(s) => steps.push(s),
+                        Err(e) => eprintln!("step: {e}"),
+                    }
+                    last = Some((c.screen, c.right, c.at, c.name, c.what));
+                    if let Some(r) = app.state::<App>().rec.lock().unwrap().as_mut() {
+                        r.frames = steps.len() as u32;
+                    }
+                    tell(&app);
+                }
+                Err(_) if control.stop.load(SeqCst) => break,
+                Err(_) => {}
+            }
+        }
+        stop.store(true, SeqCst);
+        let kept = app.state::<App>().rec.lock().unwrap().is_some();
+        if kept {
+            close(&app);
+        }
+        // Pictures of a cancelled guide belong to no guide, so they are removed at the next start.
+        if kept && steps.is_empty() {
+            say(&app, "No steps yet.", "Start again, then click through your task.");
+        } else if kept {
+            let id = {
+                let a = app.state::<App>();
+                let st = a.store.lock().unwrap();
+                st.add_guide().and_then(|id| st.save_guide(id, "", "", &steps).map(|_| id))
+            };
+            let _ = app.emit("guides", ());
+            match id {
+                Ok(id) if !QUITTING.load(SeqCst) => drop(open_tab(&app, "guide", id)),
+                Ok(_) => {}
+                Err(e) => say(&app, "The guide could not be saved.", &e),
+            }
+        }
+    });
+}
+
+/// On Windows the watcher itself leaves out this app.
+fn ours(app: &AppHandle, p: (i32, i32)) -> bool {
+    app.webview_windows().values().any(|w| {
+        let (Ok(at), Ok(size), true) = (w.outer_position(), w.outer_size(), w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)) else { return false };
+        p.0 >= at.x && p.1 >= at.y && p.0 < at.x + size.width as i32 && p.1 < at.y + size.height as i32
+    })
 }

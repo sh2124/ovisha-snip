@@ -1,11 +1,11 @@
 /** Everything drawn on a snip. The same code draws the screen and the finished picture, so they always match. */
 export type Pt = { x: number; y: number }
-export type Tool = 'arrow' | 'box' | 'pen' | 'mark' | 'hide' | 'step' | 'note'
+export type Tool = 'arrow' | 'box' | 'pen' | 'mark' | 'hide' | 'step' | 'note' | 'spot'
 export type ArrowStyle = 'line' | 'curve' | 'block' | 'taper' | 'double' | 'dotted' | 'elbow' | 'dot'
 /** Points and sizes are in pixels of the picture. `u` is the size of one screen unit when the shape was made. */
-export type Shape = { id: number; tool: Tool; style: ArrowStyle; color: string; w: number; u: number; text: string; pts: Pt[] }
+export type Shape = { id: number; tool: Tool; style: ArrowStyle; color: string; w: number; u: number; text: string; pts: Pt[]; /** Covered completely. Blurred digits can sometimes be guessed */ solid?: boolean }
 export type Rect = { x: number; y: number; w: number; h: number }
-export type Doc = { shapes: Shape[]; crop: Rect | null }
+export type Doc = { shapes: Shape[]; crop: Rect | null; back?: import('./backdrop').Back | null }
 type Ctx = CanvasRenderingContext2D
 
 export const FONT = '"Inter Variable", "Nirmala UI", "Segoe UI", sans-serif'
@@ -107,6 +107,8 @@ export function draw(c: Ctx, base: CanvasImageSource, iw: number, ih: number, sh
     if (s.tool === 'arrow') arrow(c, s.style, a, b, s.w, s.color)
     else if (s.tool === 'box') c.strokeRect(r.x, r.y, r.w, r.h)
     else if (s.tool === 'mark') { c.globalCompositeOperation = 'multiply'; c.fillStyle = '#FFE14D'; c.fillRect(r.x, r.y, r.w, r.h) }
+    else if (s.tool === 'spot') { c.beginPath(); c.arc(a.x, a.y, 22 * s.u, 0, 7); c.globalAlpha = 0.16; c.fill(); c.globalAlpha = 1; c.lineWidth = 4 * s.u; c.stroke() } // the same ring as `spot` in `guide.rs`
+    else if (s.tool === 'hide' && s.solid) { c.fillStyle = '#23262e'; c.beginPath(); c.roundRect(r.x, r.y, r.w, r.h, Math.min(r.h / 5, 6 * s.u)); c.fill() }
     else if (s.tool === 'hide') hide(c, base, r, s.u, iw, ih)
     else if (s.tool === 'pen') {
       c.beginPath(); c.moveTo(a.x, a.y)
@@ -128,7 +130,7 @@ export function draw(c: Ctx, base: CanvasImageSource, iw: number, ih: number, sh
 
 export function bounds(c: Ctx, s: Shape): Rect {
   const a = s.pts[0], g = 8 * s.u
-  if (s.tool === 'step') return { x: a.x - 23 * s.u, y: a.y - 23 * s.u, w: 46 * s.u, h: 46 * s.u }
+  if (s.tool === 'step' || s.tool === 'spot') return { x: a.x - 23 * s.u, y: a.y - 23 * s.u, w: 46 * s.u, h: 46 * s.u }
   if (s.tool === 'note') { const m = noteBox(c, s); return { x: a.x - g / 2, y: a.y - g / 2, w: m.w + g, h: m.h + g } }
   const r = span(s.pts)
   return { x: r.x - g, y: r.y - g, w: r.w + 2 * g, h: r.h + 2 * g }

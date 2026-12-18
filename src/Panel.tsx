@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ago, call, clock, isPic, run, thumb, useEvent, type Item, type Settings } from './api'
 import { Icon } from './Icon'
 import { Switch } from './Switch'
+import { readJob } from './read'
+import { Replies } from './Replies'
 
-type Tab = 'all' | 'pictures' | 'text' | 'pinned'
-const TABS: [Tab, string][] = [['all', 'All'], ['pictures', 'Media'], ['text', 'Text'], ['pinned', 'Pinned']]
+type Tab = 'all' | 'pictures' | 'text' | 'pinned' | 'replies'
+const TABS: [Tab, string][] = [['all', 'All'], ['pictures', 'Media'], ['text', 'Text'], ['pinned', 'Pinned'], ['replies', 'Replies']]
 
 const seen = (i: Item) => isPic(i) || i.kind === 'video'
 
@@ -14,7 +16,7 @@ export function Panel() {
   const [set, setSet] = useState<Settings | null>(null)
   const [tab, setTab] = useState<Tab>('all')
   const [q, setQ] = useState('')
-  const [note, setNote] = useState<{ text: string; undo?: boolean } | null>(null)
+  const [note, setNote] = useState<{ text: string; undo?: boolean | (() => void) } | null>(null)
   const timer = useRef(0)
   const list = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -26,7 +28,9 @@ export function Panel() {
   const loadSet = useCallback(async () => setSet((await call<{ settings: Settings }>('get_settings')).settings), [])
   useEffect(() => { load(); loadSet() }, [load, loadSet])
   useEvent('items', load)
+  useEvent('read', readJob)
   useEvent('settings', loadSet)
+  useEvent('replies', () => { setTab('replies'); setQ('') })
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if (e.key === 'Escape') return run('hide_window')
@@ -43,7 +47,7 @@ export function Panel() {
     return () => { removeEventListener('keydown', f); removeEventListener('focus', g) }
   }, [])
 
-  const say = (text: string, undo?: boolean) => {
+  const say = (text: string, undo?: boolean | (() => void)) => {
     clearTimeout(timer.current)
     setNote({ text, undo })
     timer.current = window.setTimeout(() => setNote(null), 6000)
@@ -63,10 +67,11 @@ export function Panel() {
       </header>
       <nav>
         <div className="seg">{TABS.map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
-        <button className="danger" disabled={!items.length} onClick={() => call<number>('clear_items').then((n) => say(n ? 'History cleared. Pinned items are kept.' : 'Pinned items stay until you remove them.', n > 0), (e) => say(String(e)))}>Clear</button>
+        {tab !== 'replies' && <button className="danger" disabled={!items.length} onClick={() => call<number>('clear_items').then((n) => say(n ? 'History cleared. Pinned items are kept.' : 'Pinned items stay until you remove them.', n > 0), (e) => say(String(e)))}>Clear</button>}
       </nav>
       <div className="list" ref={list}>
-        {shown.map((i) => (
+        {tab === 'replies' && <Replies find={find} say={say} />}
+        {tab !== 'replies' && shown.map((i) => (
           <article key={i.id} className={i.id === current ? 'now' : ''}>
             <button className="body" aria-label={`Copy this ${isPic(i) ? 'picture' : i.kind} again`} onClick={() => act('copy_item', { id: i.id })}>
               {seen(i) ? <img src={thumb(i)} alt="" loading="lazy" /> : i.kind === 'color' && <i style={{ background: i.text! }} />}
@@ -74,14 +79,15 @@ export function Panel() {
             </button>
             <div className="acts">
               {seen(i) && <button className="icon" aria-label="Open" title={isPic(i) ? 'Mark up' : 'Open'} onClick={() => act('open_editor', { id: i.id })}><Icon name={isPic(i) ? 'pencil' : 'play'} size={15} /></button>}
-              <button className={i.pinned ? 'icon on' : 'icon'} aria-label="Pin" title={i.pinned ? 'Unpin' : 'Pin'} aria-pressed={i.pinned} onClick={() => act('pin_item', { id: i.id, on: !i.pinned })}><Icon name="pin" size={15} fill={i.pinned} /></button>
+              {isPic(i) && <button className="icon" aria-label="Pin to the screen" title="Pin to the screen" onClick={() => act('pin_to_screen', { id: i.id })}><Icon name="front" size={15} /></button>}
+              <button className={i.pinned ? 'icon on' : 'icon'} aria-label="Always keep" title={i.pinned ? 'Do not keep' : 'Always keep'} aria-pressed={i.pinned} onClick={() => act('pin_item', { id: i.id, on: !i.pinned })}><Icon name="pin" size={15} fill={i.pinned} /></button>
               <button className="icon remove" aria-label="Remove" title="Remove" onClick={() => act('remove_items', { ids: [i.id] }).then(() => say('Removed.', true))}><Icon name="trash" size={15} /></button>
             </div>
           </article>
         ))}
-        {!shown.length && <p className="empty">{items.length ? 'Nothing here. Try another word or choose All.' : 'Take a snip and it will appear here, ready to paste.'}</p>}
+        {tab !== 'replies' && !shown.length && <p className="empty">{items.length ? 'Nothing here. Try another word or choose All.' : 'Take a snip and it will appear here, ready to paste.'}</p>}
       </div>
-      {note && <div className="dock" role="status"><span>{note.text}</span>{note.undo && <button className="pill" onClick={() => { act('undo_remove', {}); setNote(null) }}>Undo</button>}</div>}
+      {note && <div className="dock" role="status"><span>{note.text}</span>{note.undo && <button className="pill" onClick={() => { if (typeof note.undo === 'function') note.undo(); else act('undo_remove', {}); setNote(null) }}>Undo</button>}</div>}
       {set && (
         <div className="allow">
           <b>Save copied text</b>

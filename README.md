@@ -2,7 +2,7 @@
 
 # Ovisha Snip: free snipping tool and screen recorder for Windows
 
-Take screenshots, record your screen, draw on pictures, build step-by-step guides and keep a clipboard history, in one small app for Windows 10 and 11. No account, nothing is uploaded, and it installs in about 8 MB.
+Take screenshots, record your screen, draw on pictures, build step-by-step guides and keep a clipboard history, in one small app for Windows 10 and 11. No account, nothing is uploaded, and the download is only 11 MB.
 
 ## Download
 
@@ -15,7 +15,10 @@ After that it updates by itself.
 
 ### Snip
 
-Press `Alt + Shift + S` and drag. You can also snip a window, the full screen or any shape, copy text out of a picture, or pick a color. Every snip is copied right away.
+Press `Alt + Shift + S` and drag. You can also snip a window, the full screen or any shape, or pick a color. Every snip is copied right away: you see it fly into the floating button, ready to paste. If it has a QR code, you can open or copy what it says.
+
+- **Scrolling capture** (`Alt + Shift + 7`): drag over a web page or chat, and it scrolls down and joins everything into one long picture.
+- **Pin to the screen** (`Alt + Shift + P`): the last snip stays in front while you work. Drag to move it, turn the mouse wheel to change its size.
 
 ![Choosing a part of the screen to snip](docs/snip.png)
 
@@ -24,6 +27,20 @@ Press `Alt + Shift + S` and drag. You can also snip a window, the full screen or
 Add arrows in eight styles, notes, numbers, boxes and highlights, or blur private details. The original picture stays safe, so you can change or remove anything later.
 
 ![An arrow, a note and a highlight on a snip](docs/markup.png)
+
+### Backgrounds
+
+Put a snip on a colored background with round corners and a shadow, in the right shape for a post or a presentation.
+
+<img src="docs/background.png" alt="A snip on an orange background, in the shape of an Instagram post" width="420">
+
+### Copy text from pictures
+
+Press `Alt + Shift + T` and drag over any text on the screen to copy it. Or choose the Text tool in mark up: the words light up, and you can select them, copy them, copy a table for Excel, or cover emails and phone numbers with one click.
+
+![Words found in a picture, in English and Marathi](docs/text.png)
+
+It reads English, Hindi and Marathi. You can add more than 100 other languages in Settings. Reading happens on your computer, also without internet.
 
 ### Record
 
@@ -37,7 +54,9 @@ Trim the video and share it as MP4 or GIF.
 
 ### Guides
 
-Select your pictures and choose Make guide. Add a few words to each step and export it as PDF, Word, PowerPoint or a web page.
+Press `Alt + Shift + G` and do your task once. Every click becomes a step with a picture and a ring around the place you clicked.
+
+Or select your pictures and choose Make guide. Add a few words to each step and export it as PDF, Word, PowerPoint or a web page, with your own logo, name and color.
 
 ![A guide with two steps](docs/guide.png)
 
@@ -47,9 +66,13 @@ Press `Alt + Shift + V` to see what you copied before.
 
 ![The clipboard history](docs/clipboard.png)
 
+### Saved replies
+
+Keep texts you send often, such as your address. Press `Alt + Shift + R` and click one: it is pasted where you were typing.
+
 ### Library
 
-All your snips, recordings, texts and guides in one window with tabs.
+All your snips, recordings, texts and guides in one window with tabs, in light or dark.
 
 ![The library with two pictures selected](docs/library.png)
 
@@ -59,6 +82,11 @@ All your snips, recordings, texts and guides in one window with tabs.
 |---|---|
 | `Alt + Shift + S` | New snip |
 | `Alt + Shift + 1` | Start or stop recording |
+| `Alt + Shift + 7` | Scrolling capture |
+| `Alt + Shift + P` | Pin the last snip to the screen |
+| `Alt + Shift + R` | Saved replies |
+| `Alt + Shift + T` | Copy text from the screen |
+| `Alt + Shift + G` | Make a guide from your clicks |
 | `Alt + Shift + V` | Open the clipboard |
 
 You can change these and add more in Settings. A small floating button does the same with the mouse.
@@ -79,7 +107,7 @@ Set up once: in the repository settings, under Secrets and variables, Actions, a
 
 For every new version, commit your work and run:
 
-    npm run release 0.4.1
+    npm run release 0.6.1
 
 GitHub builds, signs and publishes it.
 
@@ -89,6 +117,7 @@ If you make your own version from this code, change `identifier`, `pubkey` and `
 
 ## Tests
 
+    npm test
     cd src-tauri
     cargo test -- --test-threads=1
 
@@ -98,7 +127,8 @@ On Windows these also check real screen capture and the real clipboard, so they 
 
 | File | What it does |
 |---|---|
-| `src-tauri/src/platform/windows.rs` | Screen capture, window list, clipboard watching, text recognition |
+| `src-tauri/src/platform/windows.rs` | Screen capture, window list, clipboard watching |
+| `src-tauri/src/platform/windows_clicks.rs` | Clicks and the names of buttons, for guides |
 | `src-tauri/src/platform/linux.rs` | Stand-in used only for development on Linux |
 | `src-tauri/src/store.rs` | History and settings (SQLite and PNG files) |
 | `src-tauri/src/shot.rs` | Cutting the snip out of the frozen screen |
@@ -108,6 +138,8 @@ On Windows these also check real screen capture and the real clipboard, so they 
 | `src-tauri/src/platform/linux_video.rs` | Stand-in for development, uses ffmpeg |
 | `src-tauri/src/anim.rs` | GIF writing |
 | `src-tauri/src/guide.rs` | Guides |
+| `src-tauri/src/fly.rs`, `src/Fly.tsx` | The flight into the floating button, QR codes and pinned snips |
+| `src-tauri/src/scroll.rs` | Scrolling capture |
 | `src-tauri/src/update.rs` | Auto update |
 | `src-tauri/installer/screens.nsh` | The screens of the installer and uninstaller |
 | `src/Tabs.tsx` | The main window and its tabs |
@@ -117,6 +149,11 @@ On Windows these also check real screen capture and the real clipboard, so they 
 | `src/Overlay.tsx` | Capture screen |
 | `src/Panel.tsx` | Clipboard |
 | `src/Editor.tsx`, `src/draw.ts` | Mark up. `draw.ts` draws both the screen and the finished picture |
+| `src/read.ts`, `src/words.ts` | Reading text in pictures with Tesseract, and tables, selection and private details |
+| `src/backdrop.ts` | Backgrounds |
+| `src/brand.ts` | Logo, name and color on guides |
+| `src/Replies.tsx` | Saved replies |
+| `src/languages.ts` | Languages that can be read |
 | `src/FloatButton.tsx` | Floating button |
 | `src/Settings.tsx` | Settings, including the shortcut editor |
 | `src/actions.ts` | Actions for shortcuts and the floating button. Keep it the same as `ACTIONS` in `store.rs` |
@@ -131,4 +168,4 @@ Change `productName` and `identifier` in `src-tauri/tauri.conf.json`, then searc
 
 ## License
 
-[MIT](LICENSE). The installer script in `src-tauri/installer/installer.nsi` comes from [Tauri](https://github.com/tauri-apps/tauri), which is licensed under MIT or Apache 2.0.
+[MIT](LICENSE). The installer script in `src-tauri/installer/installer.nsi` comes from [Tauri](https://github.com/tauri-apps/tauri), which is licensed under MIT or Apache 2.0. Text is read with [Tesseract](https://github.com/tesseract-ocr/tesseract) and [Tesseract.js](https://github.com/naptha/tesseract.js), both under Apache 2.0.

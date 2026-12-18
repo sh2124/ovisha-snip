@@ -79,6 +79,7 @@ export function Library({ active }: { active: boolean }) {
       </header>
       <div className="grid">
         {show === 'guides' && <button className="cell new" onClick={() => ask('new_guide', { items: [] }).catch(() => {})}><Icon name="plus" />New guide</button>}
+        {show === 'guides' && <button className="cell new" title="Every click becomes a step with a picture" onClick={() => act('steps')}><Icon name="steps" />From my clicks</button>}
         {books.map((g) => {
           const first = g.steps.find((s) => s.item)
           return (

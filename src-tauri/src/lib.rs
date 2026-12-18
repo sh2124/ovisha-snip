@@ -1,9 +1,11 @@
 mod anim;
 mod audio;
 mod platform;
+mod fly;
 mod guide;
 mod rec;
 mod record;
+mod scroll;
 mod shot;
 mod store;
 mod update;
@@ -46,6 +48,8 @@ struct Toast {
     /// What the button says
     button: String,
     count: Option<u64>,
+    /// What a QR code says
+    code: String,
 }
 
 /// The clipboard, with a note of our own last change so that we do not record it as someone else's.
@@ -63,6 +67,8 @@ enum Content {
     Html(String, String),
 }
 
+type LastCut = (Arc<RgbaImage>, Option<i64>, Option<(i32, i32)>);
+
 struct App {
     store: Mutex<Store>,
     clip: Mutex<Clip>,
@@ -74,6 +80,8 @@ struct App {
     toast_no: AtomicU64,
     busy: AtomicBool,
     panel_hidden: Mutex<Instant>,
+    /// The window that was in front before the clipboard opened
+    before_panel: AtomicI64,
     /// Monitor position and area of the last snip, for "Repeat last area"
     last_area: Mutex<Option<(i32, i32, [i32; 4])>>,
     /// Top left corner of the closed floating button, in pixels
@@ -85,6 +93,14 @@ struct App {
     tabs: Mutex<Vec<(String, i64)>>,
     rec: Mutex<Option<rec::Rec>>,
     gif: Mutex<Option<anim::Anim>>,
+    /// PNG file of the area whose text is wanted
+    to_read: Mutex<Vec<u8>>,
+    /// A text is being read
+    reading: AtomicBool,
+    fly: Mutex<Option<fly::Fly>>,
+    pins: Mutex<HashMap<u32, fly::Pin>>,
+    /// The newest snip, its number in the history, and where it was on the screen
+    last_cut: Mutex<Option<LastCut>>,
 }
 
 type R<T> = Result<T, String>;
@@ -144,6 +160,7 @@ fn helper_windows(app: &AppHandle) -> tauri::Result<()> {
     window(app, "toast", "Ovisha Snip message").inner_size(TOAST.0, TOAST.1).decorations(false).resizable(false).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
     window(app, "float", "Ovisha Snip button").inner_size(FLOAT, FLOAT).min_inner_size(20.0, 20.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
     rec::windows(app)?;
+    fly::make_window(app)?;
     overlays(app, app.available_monitors()?.len())
 }
 
@@ -276,8 +293,24 @@ fn act(app: &AppHandle, what: &str) {
             let app = app.clone();
             std::thread::spawn(move || open_tab(&app, "home", 0));
         }
-        // The same shortcut stops a recording.
-        "record" if rec::stop(app) => {}
+        // The same shortcut stops a recording, or finishes a guide.
+        "record" | "steps" if rec::stop(app) => {}
+        "steps" => {
+            let app = app.clone();
+            std::thread::spawn(move || rec::start_steps(&app));
+        }
+        "pin" => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = fly::pin(&app, None) {
+                    say(&app, "Nothing was pinned.", &e);
+                }
+            });
+        }
+        "replies" => {
+            show_panel(app);
+            let _ = app.emit_to("panel", "replies", ());
+        }
         mode if ACTIONS.iter().any(|x| x.0 == mode) => begin(app, mode, 0),
         _ => {}
     }
@@ -318,6 +351,9 @@ fn corner(app: &AppHandle, w: &WebviewWindow, width: f64, height: f64) {
 fn show_panel(app: &AppHandle) {
     hide(app, "toast");
     if let Some(w) = app.get_webview_window("panel") {
+        if !w.is_visible().unwrap_or(false) {
+            app.state::<App>().before_panel.store(platform::front(), SeqCst);
+        }
         corner(app, &w, PANEL.0, PANEL.1);
         let _ = w.show();
         let _ = w.set_focus();
@@ -371,14 +407,20 @@ fn open_window(app: &AppHandle, label: &str, title: &str, w: f64, h: f64) -> R<(
 // ---------- capture ----------
 
 /// Keys that choose the mode while capturing.
-const MODE_KEYS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
+const MODE_KEYS: [&str; 7] = ["1", "2", "3", "4", "5", "6", "7"];
 
 fn begin(app: &AppHandle, mode: &str, delay: u64) {
     let (app, mode) = (app.clone(), mode.to_string());
     std::thread::spawn(move || {
         let a = app.state::<App>();
-        if a.busy.swap(true, SeqCst) {
-            return;
+        // The last capture may still be flying. That takes less than a second.
+        let mut tries = 0;
+        while a.busy.swap(true, SeqCst) {
+            tries += 1;
+            if tries > 45 || a.session.lock().unwrap().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
         // One thing at a time: while recording, a snip is fine but another recording is not.
         if mode == "record" && a.rec.lock().unwrap().is_some() {
@@ -393,7 +435,7 @@ fn begin(app: &AppHandle, mode: &str, delay: u64) {
 }
 
 fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
-    let mut hidden = hide(app, "panel") | hide(app, "float");
+    let mut hidden = hide(app, "panel") | hide(app, "float") | fly::stop(app);
     for left in (1..=delay).rev() {
         toast(app, Toast { title: "Get your screen ready".into(), body: "Open the menu or window you need.".into(), count: Some(left), ..Default::default() }, 20);
         std::thread::sleep(Duration::from_secs(1));
@@ -425,7 +467,7 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
     if let Some((i, rect)) = direct {
         let cut = shot::cut(&shots[i].2, rect, None).ok_or("That area is no longer on the screen")?;
         end(app);
-        return take_snip(app, cut);
+        return take_snip(app, cut, Some((shots[i].0 + rect[0].max(0), shots[i].1 + rect[1].max(0))));
     }
     let video = mode == "record";
     let mode = if video || mode == "repeat" { "area".into() } else { mode };
@@ -475,21 +517,31 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
 
 /// Closes the capture screens and hands over the frozen picture.
 fn end(app: &AppHandle) -> Option<Session> {
-    let a = app.state::<App>();
-    let ses = a.session.lock().unwrap().take();
+    let ses = lift(app);
+    tidy(app, ses.is_some());
+    ses
+}
+
+/// The part of `end` that the person sees.
+fn lift(app: &AppHandle) -> Option<Session> {
+    let ses = app.state::<App>().session.lock().unwrap().take();
     for (label, w) in app.webview_windows() {
         if label.starts_with("overlay-") {
             let _ = w.hide();
         }
     }
-    if ses.is_some() {
+    ses
+}
+
+/// The part of `end` that takes time. A new capture waits for it.
+fn tidy(app: &AppHandle, keys: bool) {
+    if keys {
         for key in MODE_KEYS.iter().chain(&["Escape"]) {
             let _ = app.global_shortcut().unregister(*key);
         }
     }
-    a.busy.store(false, SeqCst);
+    app.state::<App>().busy.store(false, SeqCst);
     show_float(app);
-    ses
 }
 
 #[derive(Serialize)]
@@ -543,28 +595,110 @@ fn cancel_capture(app: AppHandle) {
 /// `points` is the outline of a freeform snip, in pixels of that monitor.
 #[tauri::command(async)]
 fn finish_region(app: AppHandle, index: usize, rect: [i32; 4], points: Option<Vec<[f32; 2]>>, read_text: bool) -> R<()> {
-    let Some(ses) = end(&app) else { return Ok(()) };
+    let Some(ses) = lift(&app) else { return Ok(()) };
+    show_float(&app);
+    let h = app.clone();
+    std::thread::spawn(move || {
+        // Letting go of the keys is instant on Windows. Elsewhere it stops the animation for a moment, so it waits.
+        if cfg!(not(windows)) {
+            std::thread::sleep(fly::FLIGHT + Duration::from_millis(550));
+        }
+        tidy(&h, true);
+    });
     let (x, y, img) = ses.shots.get(index).ok_or("That screen is gone")?;
     if points.is_none() && !read_text {
         *app.state::<App>().last_area.lock().unwrap() = Some((*x, *y, rect));
     }
     let Some(cut) = shot::cut(img, rect, points.as_deref()) else { return Ok(()) };
-    let r = if read_text { take_text(&app, &cut) } else { take_snip(&app, cut) };
+    let at = (x + rect[0].max(0), y + rect[1].max(0));
+    let r = if read_text { take_text(&app, &cut, at) } else { take_snip(&app, cut, Some(at)) };
     if let Err(e) = &r {
         say(&app, "That did not work.", e);
     }
     r
 }
 
-fn take_text(app: &AppHandle, cut: &RgbaImage) -> R<()> {
-    let text = platform::read_text(cut)?;
-    if text.trim().is_empty() {
-        say(app, "No text found.", "Try a larger or clearer area.");
+/// The reader runs inside the clipboard window, which is always there. It answers with `text_done`.
+fn take_text(app: &AppHandle, cut: &RgbaImage, at: (i32, i32)) -> R<()> {
+    let a = app.state::<App>();
+    let wait = fly::fly(app, cut, at.0, at.1, cut.width(), cut.height());
+    if let Some(code) = fly::qr(cut) {
+        keep_text(app, "text", &code)?;
+        std::thread::sleep(wait);
+        toast(app, code_toast(code, None), 8);
         return Ok(());
     }
-    keep_text(app, "text", &text)?;
-    say(app, "Text copied.", "Press Ctrl + V to paste it.");
+    let mut file = std::io::Cursor::new(vec![]);
+    cut.write_to(&mut file, image::ImageFormat::Png).map_err(s)?;
+    *a.to_read.lock().unwrap() = file.into_inner();
+    a.reading.store(true, SeqCst);
+    app.emit_to("panel", "read", ()).map_err(s)?;
+    std::thread::sleep(wait);
+    if a.reading.load(SeqCst) {
+        say(app, "Reading the text", "This takes a moment.");
+    }
     Ok(())
+}
+
+/// The picture that is waiting to be read
+#[tauri::command(async)]
+fn text_job(a: State<App>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(std::mem::take(&mut *a.to_read.lock().unwrap()))
+}
+
+#[tauri::command(async)]
+fn text_done(app: AppHandle, text: String, error: String) {
+    app.state::<App>().reading.store(false, SeqCst);
+    let r = if !error.is_empty() {
+        Err(error)
+    } else if text.trim().is_empty() {
+        return say(&app, "No text found.", "Try a larger or clearer area.");
+    } else {
+        keep_text(&app, "text", &text)
+    };
+    match r {
+        Ok(()) => say(&app, "Text copied.", "Press Ctrl + V to paste it."),
+        Err(e) => say(&app, "That did not work.", &e),
+    }
+}
+
+fn language_path(app: &AppHandle, code: &str) -> R<PathBuf> {
+    if code.is_empty() || code.len() > 12 || !code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        return Err("This language is not known".into());
+    }
+    Ok(app.path().app_local_data_dir().map_err(s)?.join("languages").join(format!("{code}.gz")))
+}
+
+/// English, Hindi and Marathi are part of the app. Others are downloaded once, when the person adds them.
+#[tauri::command(async)]
+fn add_language(app: AppHandle, code: String) -> R<()> {
+    let path = language_path(&app, &code)?;
+    if path.exists() {
+        return Ok(());
+    }
+    let mut from = "https://cdn.jsdelivr.net/npm/@tesseract.js-data".to_string();
+    if cfg!(debug_assertions) {
+        from = std::env::var("SNIP_LANGUAGES").unwrap_or(from);
+    }
+    let url = format!("{from}/{code}@1.0.0/4.0.0_best_int/{code}.traineddata.gz");
+    // On a thread of its own: this kind of request may not run where Tauri runs commands.
+    let get = move || -> reqwest::Result<Vec<u8>> {
+        let web = reqwest::blocking::Client::builder().connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(180)).build()?;
+        Ok(web.get(url).send()?.error_for_status()?.bytes()?.to_vec())
+    };
+    let data = std::thread::spawn(get).join().ok().and_then(|r| r.ok()).ok_or("The language could not be downloaded. Check your internet connection and try again.")?;
+    if !data.starts_with(&[0x1f, 0x8b]) {
+        return Err("The downloaded language is damaged. Try again.".into());
+    }
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(s)?;
+    let part = path.with_extension("part");
+    std::fs::write(&part, &data).map_err(s)?;
+    std::fs::rename(part, path).map_err(s)
+}
+
+#[tauri::command(async)]
+fn language(app: AppHandle, code: String) -> R<tauri::ipc::Response> {
+    std::fs::read(language_path(&app, &code)?).map(tauri::ipc::Response::new).map_err(|_| "A language is missing. Remove it in Settings and add it again.".into())
 }
 
 fn keep_text(app: &AppHandle, kind: &str, text: &str) -> R<()> {
@@ -577,14 +711,32 @@ fn keep_text(app: &AppHandle, kind: &str, text: &str) -> R<()> {
     Ok(())
 }
 
-fn take_snip(app: &AppHandle, cut: RgbaImage) -> R<()> {
+fn code_toast(code: String, id: Option<i64>) -> Toast {
+    let button = if fly::is_link(&code) { "Open" } else { "Copy text" };
+    let title = if id.is_none() { "QR code copied." } else { "QR code found." };
+    Toast { title: title.into(), body: code.chars().take(120).collect(), button: button.into(), id, code, ..Default::default() }
+}
+
+/// `at` is the place of the snip on the desktop, to start the flight there.
+fn take_snip(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>) -> R<()> {
+    let size = (cut.width(), cut.height());
+    take_picture(app, cut, at, size)
+}
+
+/// `size` is how large it was on the screen. A scrolling capture is longer than that.
+fn take_picture(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>, size: (u32, u32)) -> R<()> {
     let a = app.state::<App>();
     let cut = Arc::new(cut);
+    // It starts to fly at once. Copying and saving happen meanwhile.
+    let started = Instant::now();
+    let wait = at.map_or(Duration::ZERO, |(x, y)| fly::fly(app, &cut, x, y, size.0, size.1));
     // Clipboard first: it should be ready to paste before anything else happens.
     a.put(Content::Picture(cut.clone()))?;
     let set = a.settings();
     let id = if set.save_snips { Some(a.store.lock().unwrap().add_picture("snip", &cut, set.limit)?) } else { None };
     a.current.store(id.unwrap_or(0), SeqCst);
+    *a.last_cut.lock().unwrap() = Some((cut.clone(), id, at));
+    let no = a.toast_no.load(SeqCst);
     changed(app);
     let mut body = "Press Ctrl + V to paste it.".to_string();
     if set.save_file {
@@ -593,7 +745,16 @@ fn take_snip(app: &AppHandle, cut: RgbaImage) -> R<()> {
             Err(e) => format!("The file could not be saved: {e}"),
         };
     }
-    toast(app, Toast { title: "Snip copied.".into(), body, id, button: "Mark up".into(), count: None }, 5);
+    let code = fly::qr(&cut);
+    std::thread::sleep(wait.saturating_sub(started.elapsed()));
+    // Another message or the next capture came in the meantime.
+    if a.toast_no.load(SeqCst) != no || a.session.lock().unwrap().is_some() {
+        return Ok(());
+    }
+    match code {
+        Some(c) => toast(app, code_toast(c, id), 8),
+        None => toast(app, Toast { title: "Snip copied.".into(), body, id, button: "Mark up".into(), ..Default::default() }, 5),
+    }
     Ok(())
 }
 
@@ -637,6 +798,7 @@ fn free_path(dir: &std::path::Path, name: &str) -> PathBuf {
 fn finish_color(app: AppHandle, hex: String) -> R<()> {
     end(&app);
     keep_text(&app, "color", &hex)?;
+    fly::catch(&app);
     say(&app, "Color copied.", &hex);
     Ok(())
 }
@@ -797,6 +959,41 @@ fn storage(a: State<App>) -> u64 {
 }
 
 #[tauri::command(async)]
+fn copy_text(app: AppHandle, text: String) -> R<()> {
+    keep_text(&app, "text", &text)
+}
+
+/// Small things the screens keep: saved replies, and the logo and color for guides.
+const KEPT: [&str; 2] = ["replies", "brand"];
+
+#[tauri::command(async)]
+fn get_kept(what: String, a: State<App>) -> Option<String> {
+    a.store.lock().unwrap().note(&what).filter(|_| KEPT.contains(&what.as_str()))
+}
+
+#[tauri::command(async)]
+fn set_kept(app: AppHandle, what: String, value: String, a: State<App>) -> R<()> {
+    if !KEPT.contains(&what.as_str()) || value.len() > 3_000_000 {
+        return Err("This is too large to keep".into());
+    }
+    a.store.lock().unwrap().set_note(&what, &value)?;
+    let _ = app.emit("kept", what);
+    Ok(())
+}
+
+/// Puts a saved reply into the program that was used before the clipboard opened.
+#[tauri::command(async)]
+fn paste_reply(app: AppHandle, text: String, a: State<App>) -> R<()> {
+    a.put(Content::Text(text))?;
+    a.current.store(0, SeqCst);
+    changed(&app);
+    hide(&app, "panel");
+    platform::paste(a.before_panel.load(SeqCst));
+    fly::catch(&app);
+    Ok(())
+}
+
+#[tauri::command(async)]
 fn load_markup(id: i64, a: State<App>) -> R<Option<String>> {
     let st = a.store.lock().unwrap();
     st.get(id)?;
@@ -842,6 +1039,15 @@ fn set_settings(app: AppHandle, settings: Settings) -> R<()> {
     apply(&app, settings)
 }
 
+/// Title bars and, through the web view, everything that follows Windows.
+fn theme(app: &AppHandle, name: &str) {
+    app.set_theme(match name {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    });
+}
+
 fn apply(app: &AppHandle, settings: Settings) -> R<()> {
     let a = app.state::<App>();
     let old = a.settings();
@@ -859,6 +1065,9 @@ fn apply(app: &AppHandle, settings: Settings) -> R<()> {
         if let Some(m) = menu {
             let _ = m.set_checked(new.float_on);
         }
+    }
+    if new.theme != old.theme {
+        theme(app, &new.theme);
     }
     let _ = app.emit("settings", ());
     if (new.float_on, new.float_vertical) != (old.float_on, old.float_vertical) {
@@ -935,7 +1144,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let item = |id: &str, t: &str| MenuItem::with_id(app, id, t, true, None::<&str>);
     let float = CheckMenuItem::with_id(app, "float", "Floating button", true, app.state::<App>().settings().float_on, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&item("home", "Open Ovisha Snip")?, &item("area", "New snip")?, &item("record", "Record")?, &item("text", "Copy text from screen")?, &item("panel", "Open clipboard")?, &line, &float, &item("settings", "Settings")?, &item("quit", "Quit")?])?;
+    let menu = Menu::with_items(app, &[&item("home", "Open Ovisha Snip")?, &item("area", "New snip")?, &item("record", "Record")?, &item("steps", "Make a guide from clicks")?, &item("scroll", "Scrolling capture")?, &item("text", "Copy text from screen")?, &item("pin", "Pin last snip to the screen")?, &item("panel", "Open clipboard")?, &line, &float, &item("settings", "Settings")?, &item("quit", "Quit")?])?;
     *app.state::<App>().float_menu.lock().unwrap() = Some(float);
     TrayIconBuilder::with_id("tray")
         .icon(app.default_window_icon().expect("the app has an icon").clone())
@@ -966,6 +1175,8 @@ fn picture(app: &AppHandle, path: &str) -> Option<(&'static str, Vec<u8>)> {
             let img = a.session.lock().unwrap().as_ref()?.shots.get(i)?.2.clone();
             Some(("image/bmp", shot::bmp(&img)))
         }
+        "fly" => Some(("image/bmp", fly::picture(&a, p.next()?.parse().ok()?)?)),
+        "pin" => Some(("image/bmp", fly::pin_picture(&a, p.next()?.parse().ok()?)?)),
         "item" => {
             let id: i64 = p.next()?.parse().ok()?;
             let what = p.next().filter(|w| ["orig", "view", "thumb"].contains(w))?;
@@ -1007,7 +1218,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            overlay_state, overlay_ready, start_capture, cancel_capture, finish_region, finish_color, list_items, copy_item, pin_item, remove_items, clear_items, undo_remove, open_editor, load_markup, save_markup, get_settings,
+            overlay_state, overlay_ready, start_capture, cancel_capture, finish_region, finish_color, list_items, copy_item, pin_item, remove_items, clear_items, undo_remove, open_editor, load_markup, text_job, text_done, add_language, language, copy_text, get_kept, set_kept, paste_reply, fly::fly_state, fly::fly_ready, fly::fly_landed, fly::use_code, fly::pin_to_screen, fly::pin_do, save_markup, get_settings,
             set_settings, pause_keys, running_apps, take_tabs, get_item, storage, rec::choose_recording, rec::rec_state, rec::rec_do, rec::trim_video, rec::save_video, rec::add_frame, rec::gif_start, rec::gif_frame, rec::gif_end, guide::list_guides, guide::get_guide, guide::new_guide, guide::save_guide, guide::remove_guide, guide::add_steps, guide::export_guide, guide::copy_guide, guide::open_guide, update::update_state, update::check_update, update::install_update, open_settings, do_action, open_float, drag_float, toast_state, hide_window
         ])
         .on_window_event(|w, e| {
@@ -1020,6 +1231,9 @@ pub fn run() {
         })
         .on_window_event(|w, e| {
             // Closed while choosing a shortcut: bring the shortcuts back.
+            if let (WindowEvent::Destroyed, Some(n)) = (e, w.label().strip_prefix("pin-").and_then(|n| n.parse::<u32>().ok())) {
+                w.state::<App>().pins.lock().unwrap().remove(&n);
+            }
             if let (WindowEvent::Destroyed, "main") = (e, w.label()) {
                 let app = w.app_handle().clone();
                 std::thread::spawn(move || shortcuts(&app));
@@ -1043,6 +1257,7 @@ pub fn run() {
                 toast_no: AtomicU64::new(0),
                 busy: AtomicBool::new(false),
                 panel_hidden: Mutex::new(Instant::now()),
+                before_panel: AtomicI64::new(0),
                 last_area: Mutex::default(),
                 float_at: Mutex::new(float_at),
                 float_grab: Mutex::default(),
@@ -1051,12 +1266,18 @@ pub fn run() {
                 tabs: Mutex::default(),
                 rec: Mutex::default(),
                 gif: Mutex::default(),
+                to_read: Mutex::default(),
+                reading: AtomicBool::new(false),
+                fly: Mutex::default(),
+                pins: Mutex::default(),
+                last_cut: Mutex::default(),
             });
             let h = app.handle().clone();
             autostart(&h, start);
             shortcuts(&h);
             app.manage(update::Updates::default());
             tray(&h)?;
+            theme(&h, &h.state::<App>().settings().theme);
             helper_windows(&h)?;
             show_float(&h);
             let w = h.clone();

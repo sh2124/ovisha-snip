@@ -4,10 +4,13 @@ import { arrow, bounds, distance, draw, FONT, noteBox, span, type ArrowStyle, ty
 import { Icon, type IconName } from './Icon'
 import type { TabProps } from './Tabs'
 import { Menu } from './Menu'
+import { read } from './read'
+import { behind, css, FILLS, layout, PLAIN, SHAPES, type Back } from './backdrop'
+import { around, nearest, pieces, secrets, tableOf, textOf, visible, type Word } from './words'
 
-type Pick = Tool | 'select' | 'crop'
-const TOOLS: [Pick, string, IconName][] = [['select', 'Select', 'cursor'], ['crop', 'Crop', 'crop'], ['arrow', 'Arrow', 'arrow'], ['box', 'Box', 'box'], ['pen', 'Pen', 'pen'], ['mark', 'Highlight', 'mark'], ['note', 'Note', 'note'], ['step', 'Number', 'step'], ['hide', 'Blur', 'hide']]
-const KEYS: Record<string, Pick> = { v: 'select', c: 'crop', a: 'arrow', b: 'box', p: 'pen', h: 'mark', n: 'note', m: 'step', x: 'hide' }
+type Pick = Tool | 'select' | 'crop' | 'read' | 'back'
+const TOOLS: [Pick, string, IconName][] = [['select', 'Select', 'cursor'], ['crop', 'Crop', 'crop'], ['arrow', 'Arrow', 'arrow'], ['box', 'Box', 'box'], ['pen', 'Pen', 'pen'], ['mark', 'Highlight', 'mark'], ['note', 'Note', 'note'], ['step', 'Number', 'step'], ['hide', 'Blur', 'hide'], ['read', 'Text in the picture', 'read'], ['back', 'Background', 'back2']]
+const KEYS: Record<string, Pick> = { v: 'select', c: 'crop', a: 'arrow', b: 'box', p: 'pen', h: 'mark', n: 'note', m: 'step', x: 'hide', t: 'read', g: 'back' }
 const keyOf = (t: Pick) => Object.keys(KEYS).find((k) => KEYS[k] === t)!.toUpperCase()
 const STYLES: [ArrowStyle, string][] = [['line', 'Simple'], ['curve', 'Curved'], ['block', 'Block'], ['taper', 'Tapered'], ['double', 'Two-way'], ['dotted', 'Dotted'], ['elbow', 'Corner'], ['dot', 'Pointer']]
 const COLORS: [string, string][] = [['Red', '#D4320C'], ['Blue', '#1F5FA8'], ['Navy', '#071D49'], ['Green', '#1B7A4B'], ['Black', '#16181D']]
@@ -19,7 +22,7 @@ function StylePreview({ style }: { style: ArrowStyle }) {
     const c = ref.current!.getContext('2d')!
     c.setTransform(3, 0, 0, 3, 0, 0); c.clearRect(0, 0, 80, 40)
     const e = style === 'elbow'
-    arrow(c, style, { x: 12, y: e ? 7 : 28 }, { x: 68, y: e ? 36 : 12 }, 3, '#16181D')
+    arrow(c, style, { x: 12, y: e ? 7 : 28 }, { x: 68, y: e ? 36 : 12 }, 3, getComputedStyle(ref.current!).color)
   }, [style])
   return <canvas ref={ref} width={240} height={120} />
 }
@@ -37,6 +40,11 @@ export function Editor({ id, active, leaving }: TabProps) {
   const [status, setStatus] = useState('')
   /** The note that is being typed, right on the picture */
   const [typed, setTyped] = useState<number | null>(null)
+  /** Words in the picture. `null` until they are asked for */
+  const [found, setFound] = useState<Word[][] | null>(null)
+  const [chosen, setChosen] = useState<[number, number] | null>(null)
+  const choosing = useRef(false)
+  const asked = useRef(false)
   const [room, setRoom] = useState({ w: 800, h: 500 })
   const grab = useRef<{ i: number; from: Pt; pts: Pt[]; before: Doc; moved: boolean } | null>(null)
   const dirty = useRef(false)
@@ -61,6 +69,13 @@ export function Editor({ id, active, leaving }: TabProps) {
     i.src = pic(`item/${id}/orig`)
   }, [id])
 
+  useEffect(() => {
+    if (tool !== 'read' || !img || asked.current) return
+    asked.current = true
+    setStatus('Reading the text')
+    read(img).then((l) => { setFound(l); setStatus(l.length ? '' : 'No text found') }, (e) => { asked.current = false; setStatus(String(e)) })
+  }, [tool, img])
+
   useLayoutEffect(() => {
     const el = stage.current!
     const o = new ResizeObserver(() => { if (el.clientWidth) setRoom({ w: el.clientWidth - 40, h: el.clientHeight - 74 }) })
@@ -71,17 +86,30 @@ export function Editor({ id, active, leaving }: TabProps) {
   const iw = img?.naturalWidth ?? 1, ih = img?.naturalHeight ?? 1
   const full = { x: 0, y: 0, w: iw, h: ih }
   const seen = tool === 'crop' ? full : doc.crop ?? full
-  const k = Math.max(0.05, Math.min(room.w / seen.w, room.h / seen.h, seen.w < 400 ? 2 : 1))
+  const back_ = tool === 'crop' || !doc.back ? null : doc.back
+  const lay = back_ && layout(back_, seen.w, seen.h)
+  const outer = lay ?? { w: seen.w, h: seen.h, x: 0, y: 0, r: 0 }
+  const k = Math.max(0.05, Math.min(room.w / outer.w, room.h / outer.h, seen.w < 400 ? 2 : 1))
   // Lines and text keep a sensible size on both small and very large snips.
   const u = Math.max(0.8, Math.min(4, Math.max(seen.w, seen.h) / 890))
   const shape = doc.shapes.find((s) => s.id === sel) ?? null
+  const reading = tool === 'read' && !!found
+  const lines = reading ? visible(found, doc.shapes, doc.crop) : []
+  const flat = lines.flat()
+  const range = chosen && [Math.min(...chosen), Math.max(...chosen)]
+  let count = 0
+  /** Only the chosen words, still line by line */
+  const picked = range ? lines.map((l) => l.filter(() => { const i = count++; return i >= range[0] && i <= range[1] })).filter((l) => l.length) : []
 
   useEffect(() => {
     const c = canvas.current
     if (!c || !img) return
     const d = devicePixelRatio, g = c.getContext('2d')!
-    c.width = Math.round(seen.w * k * d); c.height = Math.round(seen.h * k * d)
-    g.setTransform(k * d, 0, 0, k * d, -seen.x * k * d, -seen.y * k * d)
+    c.width = Math.round(outer.w * k * d); c.height = Math.round(outer.h * k * d)
+    if (back_) behind(g, back_, seen, k * d)
+    const place = () => g.setTransform(k * d, 0, 0, k * d, (outer.x - seen.x) * k * d, (outer.y - seen.y) * k * d)
+    place()
+    if (back_) { g.beginPath(); g.roundRect(seen.x, seen.y, seen.w, seen.h, outer.r); g.clip() }
     g.imageSmoothingQuality = 'high'
     draw(g, img, iw, ih, live ? [...doc.shapes, live] : doc.shapes, typed)
     const keep = cropping ? span(cropping) : tool === 'crop' ? doc.crop : null
@@ -89,6 +117,19 @@ export function Editor({ id, active, leaving }: TabProps) {
       g.beginPath(); g.rect(0, 0, iw, ih); g.rect(keep.x, keep.y, keep.w, keep.h)
       g.fillStyle = 'rgb(236 237 240 / .85)'; g.fill('evenodd')
       g.strokeStyle = '#071D49'; g.lineWidth = 2 / k; g.strokeRect(keep.x, keep.y, keep.w, keep.h)
+    }
+    if (reading) {
+      // Everything goes darker, except the words.
+      const t = document.createElement('canvas'), h = t.getContext('2d')!
+      t.width = c.width; t.height = c.height
+      h.fillStyle = 'rgb(22 24 29 / .5)'; h.fillRect(0, 0, t.width, t.height)
+      h.setTransform(k * d, 0, 0, k * d, (outer.x - seen.x) * k * d, (outer.y - seen.y) * k * d)
+      h.globalCompositeOperation = 'destination-out'; h.fillStyle = '#000'
+      const patch = (l: Word[], grow: number) => { const r = around(l), p = Math.max(2 / k, r.h * grow); h.beginPath(); h.roundRect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p, p * 1.2); h.fill() }
+      for (const l of lines) for (const p of pieces(l)) patch(p, 0.28)
+      h.globalCompositeOperation = 'source-over'; h.fillStyle = 'rgb(56 125 255 / .38)'
+      for (const l of picked) for (const p of pieces(l, 3)) patch(p, 0.12)
+      g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(t, 0, 0); place()
     }
     if (shape && shape.id !== typed) {
       const r = bounds(g, shape)
@@ -112,9 +153,11 @@ export function Editor({ id, active, leaving }: TabProps) {
     if (!img) return
     const r = doc.crop ?? { x: 0, y: 0, w: iw, h: ih }
     const c = document.createElement('canvas')
-    c.width = Math.max(1, Math.round(r.w)); c.height = Math.max(1, Math.round(r.h))
+    const l = doc.back ? layout(doc.back, Math.round(r.w), Math.round(r.h)) : { w: Math.round(r.w), h: Math.round(r.h), x: 0, y: 0, r: 0 }
+    c.width = Math.max(1, l.w); c.height = Math.max(1, l.h)
     const g = c.getContext('2d')!
-    g.translate(-Math.round(r.x), -Math.round(r.y))
+    if (doc.back) { behind(g, doc.back, { x: 0, y: 0, w: Math.round(r.w), h: Math.round(r.h) }, 1); g.beginPath(); g.roundRect(l.x, l.y, r.w, r.h, l.r); g.clip() }
+    g.translate(l.x - Math.round(r.x), l.y - Math.round(r.y))
     draw(g, img, iw, ih, doc.shapes)
     const png = await blob(c)
     const json = new TextEncoder().encode(JSON.stringify(doc))
@@ -135,6 +178,23 @@ export function Editor({ id, active, leaving }: TabProps) {
   useEffect(() => { leaving(async () => { if (dirty.current) await saveRef.current('keep') }) }, [])
   useEffect(() => { if (!active && dirty.current) saveRef.current('keep').catch((e) => setStatus(String(e))) }, [active])
 
+  const copyWords = () => {
+    const l = picked.length ? picked : lines
+    if (l.length) call('copy_text', { text: textOf(l) }).then(() => setStatus(picked.length ? 'Selection copied' : 'All text copied'), (e) => setStatus(String(e)))
+  }
+  const copyTable = () => {
+    const rows = tableOf(picked.length ? picked : lines), esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)
+    call('copy_guide', { html: `<table>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`, text: rows.map((r) => r.join('\t')).join('\r\n') }).then(() => setStatus('Table copied. Paste it in Excel or Word'), (e) => setStatus(String(e)))
+  }
+  const hideWords = (l: Word[][], none: string) => {
+    const parts = l.flatMap((x) => pieces(x, 3))
+    if (!parts.length) return setStatus(none)
+    const first = Math.max(0, ...doc.shapes.map((x) => x.id)) + 1
+    commit({ ...doc, shapes: [...doc.shapes, ...parts.map((w, i): Shape => { const r = around(w), p = r.h * 0.2; return { id: first + i, tool: 'hide', solid: true, ...look, w: look.w * u, u, text: '', pts: [{ x: r.x - p, y: r.y - p }, { x: r.x + r.w + p, y: r.y + r.h + p }] } })] })
+    setChosen(null)
+    setStatus(parts.length === 1 ? '1 place hidden' : `${parts.length} places hidden`)
+  }
+
   useEffect(() => {
     if (!active) return
     const f = (e: KeyboardEvent) => {
@@ -142,21 +202,31 @@ export function Editor({ id, active, leaving }: TabProps) {
       const key = e.key.toLowerCase()
       if (e.ctrlKey && key === 'z') (e.shiftKey ? forward : back)()
       else if (e.ctrlKey && key === 'y') forward()
+      else if (tool === 'read' && e.ctrlKey && key === 'c') copyWords()
+      else if (tool === 'read' && e.ctrlKey && key === 'a') setChosen([0, flat.length - 1])
+      else if (tool === 'read' && chosen && key === 'escape') setChosen(null)
       else if (e.ctrlKey && key === 'c') tell('copy')
       else if (e.ctrlKey && key === 's') tell('file')
       else if (key === 'delete' || key === 'backspace') remove()
       else if (key === 'escape') setSel(null)
-      else if (!e.ctrlKey && !e.altKey && KEYS[key]) { setTool(KEYS[key]); setSel(null) }
+      else if (!e.ctrlKey && !e.altKey && KEYS[key]) choose(KEYS[key])
       else return
       e.preventDefault()
     }
     addEventListener('keydown', f)
     return () => removeEventListener('keydown', f)
-  }, [active, back, forward, remove, tell])
+  })
+
+  const choose = (t: Pick) => {
+    setTool(t); setSel(null); setChosen(null)
+    // It is there at once, so that there is something to adjust.
+    if (t === 'back' && !doc.back) commit({ ...doc, back: PLAIN })
+  }
+  const dress = (v: Partial<Back>) => commit({ ...doc, back: { ...(doc.back ?? PLAIN), ...v } })
 
   const at = (e: PointerEvent): Pt => {
     const b = canvas.current!.getBoundingClientRect()
-    return { x: seen.x + (e.clientX - b.left) / k, y: seen.y + (e.clientY - b.top) / k }
+    return { x: seen.x - outer.x + (e.clientX - b.left) / k, y: seen.y - outer.y + (e.clientY - b.top) / k }
   }
   const hit = (p: Pt) => {
     const g = canvas.current!.getContext('2d')!
@@ -168,6 +238,13 @@ export function Editor({ id, active, leaving }: TabProps) {
     const p = at(e)
     const h = shape ? ends(shape).findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) < 13 / k) : -1
     if (shape && h >= 0) { grab.current = { i: h, from: p, pts: shape.pts, before: doc, moved: false }; return }
+    if (tool === 'read') {
+      if (!flat.length) return
+      const i = nearest(flat, p)
+      choosing.current = true
+      return setChosen([i, i])
+    }
+    if (tool === 'back') return
     if (tool === 'crop') return setCropping([p, p])
     if (tool === 'select') {
       const t = hit(p)
@@ -187,7 +264,8 @@ export function Editor({ id, active, leaving }: TabProps) {
   }
   const move = (e: PointerEvent) => {
     const p = at(e), g = grab.current
-    if (cropping) setCropping([cropping[0], p])
+    if (choosing.current) setChosen((c) => c && [c[0], nearest(flat, p)])
+    else if (cropping) setCropping([cropping[0], p])
     else if (live) setLive({ ...live, pts: live.tool === 'pen' ? [...live.pts, p] : [live.pts[0], p] })
     else if (g) {
       g.moved = true
@@ -197,6 +275,7 @@ export function Editor({ id, active, leaving }: TabProps) {
   const up = () => {
     const g = grab.current
     grab.current = null
+    choosing.current = false
     if (g?.moved) commit(doc, g.before)
     else if (g && shape?.tool === 'note' && wasSel.current) { setTyped(shape.id); setTimeout(() => noteRef.current?.focus(), 30) }
     if (cropping) {
@@ -214,7 +293,7 @@ export function Editor({ id, active, leaving }: TabProps) {
 
   const kind: Pick = shape?.tool ?? tool
   const style = shape?.style ?? look.style, color = shape?.color ?? look.color, width = shape ? shape.w / shape.u : look.w
-  const label = (t: Pick) => TOOLS.find((x) => x[0] === t)![1]
+  const label = (t: Pick) => TOOLS.find((x) => x[0] === t)?.[1] ?? 'Click mark'
 
   const note = doc.shapes.find((s) => s.id === typed)
   const size = note && canvas.current ? noteBox(canvas.current.getContext('2d')!, note) : null
@@ -223,32 +302,52 @@ export function Editor({ id, active, leaving }: TabProps) {
     setTyped(null)
     if (note && !note.text.trim()) { setDoc({ ...doc, shapes: doc.shapes.filter((s) => s.id !== note.id) }); setSel(null) }
   }
-  const colors = !['select', 'crop', 'mark', 'hide'].includes(kind), thick = ['arrow', 'box', 'pen'].includes(kind)
+  const colors = !['select', 'crop', 'read', 'back', 'mark', 'hide'].includes(kind), thick = ['arrow', 'box', 'pen'].includes(kind)
 
   return (
     <div className="editor">
       <header>
         <div className="tools" role="group" aria-label="Tools">
-          {TOOLS.map(([t, name, icon]) => <button key={t} className="icon" aria-label={name} title={`${name} (${keyOf(t)})`} aria-pressed={tool === t} onClick={() => { setTool(t); setSel(null) }}><Icon name={icon} /></button>)}
+          {TOOLS.map(([t, name, icon]) => <button key={t} className="icon" aria-label={name} title={`${name} (${keyOf(t)})`} aria-pressed={tool === t} onClick={() => choose(t)}><Icon name={icon} /></button>)}
         </div>
         <span className="status" role="status">{status}</span>
         <button className="icon" aria-label="Undo" title="Undo (Ctrl + Z)" disabled={!past.length} onClick={back}><Icon name="undo" /></button>
         <button className="icon" aria-label="Redo" title="Redo (Ctrl + Y)" disabled={!next.length} onClick={forward}><Icon name="redo" /></button>
+        <button className="icon" aria-label="Pin to the screen" title="Pin to the screen" disabled={!img} onClick={() => save('keep').then(() => call('pin_to_screen', { id })).catch((e) => setStatus(String(e)))}><Icon name="front" /></button>
         <button className="pill" title="Save as a file (Ctrl + S)" disabled={!img} onClick={() => tell('file')}>Save</button>
         <button className="pill primary" title="Copy (Ctrl + C)" disabled={!img} onClick={() => tell('copy')}>Copy</button>
       </header>
       <div className="stage" ref={stage}>
         {img && (
-          <div className="paper" style={{ width: seen.w * k, height: seen.h * k }}>
-            <canvas ref={canvas} style={{ cursor: tool === 'select' ? 'default' : 'crosshair' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} />
+          <div className="paper" style={{ width: outer.w * k, height: outer.h * k }}>
+            <canvas ref={canvas} style={{ cursor: tool === 'select' || tool === 'back' ? 'default' : tool === 'read' ? 'text' : 'crosshair' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} />
             {note && size && (
               <textarea ref={noteRef} aria-label="Note text" placeholder="Type here" value={note.text} spellCheck={false} onBlur={doneTyping}
-                style={{ left: (note.pts[0].x - seen.x) * k, top: (note.pts[0].y - seen.y) * k, width: size.w * k + 4, height: size.h * k, padding: `${10 * note.u * k}px ${12 * note.u * k}px`, background: note.color, borderRadius: 11 * note.u * k, font: `600 ${size.size * k}px/${21 * note.u * k}px ${FONT}` }}
+                style={{ left: (note.pts[0].x - seen.x + outer.x) * k, top: (note.pts[0].y - seen.y + outer.y) * k, width: size.w * k + 4, height: size.h * k, padding: `${10 * note.u * k}px ${12 * note.u * k}px`, background: note.color, borderRadius: 11 * note.u * k, font: `600 ${size.size * k}px/${21 * note.u * k}px ${FONT}` }}
                 onChange={(e) => {
                   const d = { ...doc, shapes: doc.shapes.map((s) => s.id === note.id ? { ...s, text: e.target.value } : s) }
                   if (typing.current) { setDoc(d); touch() } else { commit(d); typing.current = true }
                 }} />
             )}
+          </div>
+        )}
+        {reading && flat.length > 0 && (
+          <div className="options text">
+            <button className="pill" title="Copy (Ctrl + C)" onClick={copyWords}><Icon name="copy" size={15} />{picked.length ? 'Copy selection' : 'Copy all text'}</button>
+            <button className="pill" title="Keeps rows and columns, for Excel or Word" onClick={copyTable}><Icon name="table" size={15} />Copy as table</button>
+            <button className="pill" title={picked.length ? 'Cover the selected words' : 'Cover emails, phone numbers and card numbers'} onClick={() => picked.length ? hideWords(picked, '') : hideWords(secrets(lines), 'No emails or long numbers found')}><Icon name="hide" size={15} />{picked.length ? 'Hide selection' : 'Hide private details'}</button>
+          </div>
+        )}
+        {tool === 'back' && doc.back && (
+          <div className="options back">
+            <div className="fills">{FILLS.map(([name]) => <button key={name} aria-label={name} title={name} aria-pressed={doc.back!.fill === name} onClick={() => dress({ fill: name })}><i style={{ background: css(name) }} /></button>)}</div>
+            <input type="range" aria-label="Space around" title="Space around" min="0.02" max="0.2" step="0.01" value={doc.back.pad} onChange={(e) => dress({ pad: Number(e.target.value) })} />
+            <button className="pill tog" aria-pressed={doc.back.round} onClick={() => dress({ round: !doc.back!.round })}>Round</button>
+            <button className="pill tog" aria-pressed={doc.back.shadow} onClick={() => dress({ shadow: !doc.back!.shadow })}>Shadow</button>
+            <Menu up label="Shape" className="pill" button={<>{SHAPES.find((x) => x[0] === doc.back!.shape)?.[1]}<Icon name="down" size={12} /></>}>
+              {SHAPES.map(([id, name]) => <button key={id} onClick={() => dress({ shape: id })}>{name}</button>)}
+            </Menu>
+            <button className="icon" aria-label="Remove background" title="Remove background" onClick={() => { commit({ ...doc, back: null }); setTool('select') }}><Icon name="trash" size={16} /></button>
           </div>
         )}
         {(colors || thick || shape || (tool === 'crop' && doc.crop)) && (

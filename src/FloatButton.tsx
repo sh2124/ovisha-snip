@@ -12,6 +12,9 @@ export function FloatButton() {
   const [side, setSide] = useState<Side>('left')
   const [open, setOpen] = useState(false)
   const [moving, setMoving] = useState(false)
+  /** Counts what arrived, so that the same animation can start again */
+  const [caught, setCaught] = useState(0)
+  const [tick, setTick] = useState(false)
   const press = useRef<{ x: number; y: number; drag: boolean } | null>(null)
   const sending = useRef(false)
   const timer = useRef(0)
@@ -28,6 +31,8 @@ export function FloatButton() {
   useEffect(() => { load() }, [load])
   useEvent('settings', load)
   useEvent('float', shut)
+  useEvent('caught', () => { setCaught((n) => n + 1); setTick(true) })
+  useEffect(() => { if (!caught) return; const t = setTimeout(() => setTick(false), 1300); return () => clearTimeout(t) }, [caught])
   if (!set) return null
 
   const buttons = FLOAT_ACTIONS.filter((a) => set.floatButtons.includes(a.id))
@@ -75,11 +80,12 @@ export function FloatButton() {
   }
 
   return (
-    <div className={`float ${side} ${open ? 'open' : ''} ${moving ? 'moving' : ''} ${set.floatFade ? 'fade' : ''}`}
+    <div className={`float ${side} ${open ? 'open' : ''} ${moving ? 'moving' : ''} ${set.floatFade ? 'fade' : ''} ${tick ? 'caught' : ''}`}
       onPointerEnter={enter} onPointerLeave={() => { if (!press.current) { if (opening.current) wait(shut, 450); else clearTimeout(timer.current) } }} onContextMenu={(e) => { e.preventDefault(); shut(); run('open_settings', { tab: 'float' }) }}>
+      {tick && <span key={caught} className="ring" />}
       <div className="pillbox">
         <button className="main" aria-label="New snip" title={open ? tip('New snip. Drag to move', 'area') : undefined} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}
-          onKeyDown={(e) => { if (e.key === 'Enter') go('area') }}><Icon name="area" /><i /></button>
+          onKeyDown={(e) => { if (e.key === 'Enter') go('area') }}>{tick ? <Icon key={caught} name="check" /> : <><Icon name="area" /><i /></>}</button>
         {open && buttons.map((a) => <button key={a.id} aria-label={a.label} title={tip(a.label, a.id)} onClick={() => go(a.id)}><Icon name={a.icon} /></button>)}
         {open && <button className="off" aria-label="Turn off the floating button" title="Turn off" onClick={() => go('float')}><Icon name="x" /></button>}
       </div>

@@ -3,14 +3,15 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'rea
 import { call, load as picture, pic, run, useEvent, type WinRect } from './api'
 import { Icon, type IconName } from './Icon'
 
-type Mode = 'area' | 'window' | 'free' | 'text' | 'color'
+type Mode = 'area' | 'window' | 'free' | 'scroll' | 'text' | 'color'
 type State = { token: number; mode: Mode; video: boolean; active: boolean; windows: WinRect[] }
 type Pt = [number, number]
 
-const MODES: [Mode | 'full', string, IconName][] = [['area', 'Area', 'area'], ['window', 'Window', 'window'], ['full', 'Full screen', 'full'], ['free', 'Freeform', 'free'], ['text', 'Copy text', 'text'], ['color', 'Pick color', 'color']]
+const MODES: [Mode | 'full', string, IconName][] = [['area', 'Area', 'area'], ['window', 'Window', 'window'], ['full', 'Full screen', 'full'], ['free', 'Freeform', 'free'], ['scroll', 'Scrolling capture', 'scroll'], ['text', 'Copy text', 'text'], ['color', 'Pick color', 'color']]
 const REC = ['area', 'window', 'full']
 const HINT: Record<Mode, string> = {
   area: 'Drag over the part you want', window: 'Click the window you want', free: 'Draw around anything, in any shape',
+  scroll: 'Drag over the part that scrolls, such as a web page or a chat',
   text: 'Drag over words to copy them as text', color: 'Click anywhere to copy its color',
 }
 const box = (p: Pt[]) => {
@@ -80,7 +81,7 @@ export function Overlay({ index }: { index: number }) {
     return d ? '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase() : ''
   }
   const finish = (r: { x: number; y: number; w: number; h: number; id?: number }, points?: Pt[]) =>
-    video ? close('choose_recording', { index, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)], window: r.id ?? null }) : close('finish_region', { index, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)], points: points ?? null, readText: mode === 'text' })
+    video || mode === 'scroll' ? close('choose_recording', { scroll: !video, index, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)], window: video ? r.id ?? null : null }) : close('finish_region', { index, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)], points: points ?? null, readText: mode === 'text' })
 
   const choose = (id: Mode | 'full') => { if (id === 'full') finish({ x: 0, y: 0, w: size[0], h: size[1] }); else { toMode(id); emit('mode', id) } }
   // Number keys and Esc come from the Rust side, so they work even when another program has the keyboard.

@@ -51,9 +51,6 @@ pub fn watch_clipboard(on_change: impl Fn() + Send + 'static) {
         on_change();
     });
 }
-pub fn read_text(_: &RgbaImage) -> Result<String, String> {
-    Ok("Text from the screen".into())
-}
 
 pub fn place(w: &tauri::WebviewWindow, x: i32, y: i32, width: u32, height: u32) {
     let _ = w.set_size(tauri::PhysicalSize::new(width, height));
@@ -61,3 +58,41 @@ pub fn place(w: &tauri::WebviewWindow, x: i32, y: i32, width: u32, height: u32) 
 }
 
 pub fn hollow(_: &tauri::WebviewWindow, _: i32, _: i32, _: i32) {}
+
+pub fn watch_clicks(stop: std::sync::Arc<std::sync::atomic::AtomicBool>, _: Vec<String>, send: impl Fn(super::Click) + 'static) -> Result<(), String> {
+    let (c, n) = x11rb::connect(None).map_err(|e| e.to_string())?;
+    let root = c.setup().roots[n].root;
+    let mut was = false;
+    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        let p = c.query_pointer(root).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+        let down = u16::from(p.mask) & 0x500 != 0;
+        if down && !was {
+            let (x, y) = (p.root_x as i32, p.root_y as i32);
+            let s = &c.setup().roots[n];
+            let w = windows().into_iter().find(|w| w.w > 280 && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h).map_or([0, 0, s.width_in_pixels as i32, s.height_in_pixels as i32], |w| [w.x.max(0), w.y.max(0), w.x + w.w, w.y + w.h]);
+            let img = capture(w[0], w[1], (w[2] - w[0]) as u32, (w[3] - w[1]) as u32)?;
+            send(super::Click { img, x: x - w[0], y: y - w[1], screen: (x, y), right: u16::from(p.mask) & 0x400 != 0, at: std::time::Instant::now(), name: "Export".into(), what: super::What::Button });
+        }
+        was = down;
+    }
+    Ok(())
+}
+
+fn xdo(args: &[&str]) {
+    let _ = std::process::Command::new("xdotool").args(args).status();
+}
+pub fn point_at(x: i32, y: i32) {
+    xdo(&["mousemove", &x.to_string(), &y.to_string()]);
+}
+/// Positive is down.
+pub fn wheel(_: i32, _: i32, by: i32) {
+    xdo(&["click", "--repeat", &by.abs().to_string(), "--delay", "5", if by > 0 { "5" } else { "4" }]);
+}
+pub fn front() -> i64 {
+    0
+}
+pub fn paste(_: i64) {
+    std::thread::sleep(std::time::Duration::from_millis(160));
+    xdo(&["key", "ctrl+v"]);
+}

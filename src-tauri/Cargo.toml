@@ -1,6 +1,6 @@
 [package]
 name = "ovisha-snip"
-version = "0.4.0"
+version = "0.6.0"
 description = "Snipping tool and clipboard history"
 authors = ["Ovisha Technologies"]
 license = "MIT"
@@ -25,9 +25,11 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "blocking"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 arboard = { version = "3", default-features = false, features = ["image-data"] }
+rqrr = { version = "0.11", default-features = false }
 rusqlite = { version = "0.32", features = ["bundled"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 gif = "0.13"
@@ -38,9 +40,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cpal = "0.18"
 windows = { version = "0.61", features = [
   "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging",
-  "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_WinRT",
-  "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Foundation_Collections", "Globalization",
-  "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Memory",
+  "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -3,11 +3,13 @@ import { ACTIONS, FLOAT_ACTIONS, keyText } from './actions'
 import { call, run, useEvent, useUpdate, type Settings } from './api'
 import { Icon, type IconName } from './Icon'
 import { Switch } from './Switch'
+import { getBrand, NO_BRAND, readLogo, setBrand, type Brand } from './brand'
+import { BUILT_IN, LANGUAGES } from './languages'
 
 type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
-type Tab = 'general' | 'record' | 'keys' | 'float' | 'privacy'
-const TABS: [Tab, string, IconName][] = [['general', 'General', 'set'], ['record', 'Recording', 'record'], ['keys', 'Shortcuts', 'keys'], ['float', 'Floating button', 'float'], ['privacy', 'Privacy', 'shield']]
-const INSIDE: [string, string][] = [['1 to 6', 'Change mode while capturing'], ['Esc', 'Cancel a capture or close the clipboard'], ['↑ ↓ Enter', 'Choose an item in the clipboard and copy it'], ['Delete', 'Remove the chosen clipboard item or shape'], ['A, B, N, X', 'Arrow, box, note and blur in Mark up'], ['Ctrl + Z', 'Undo in Mark up']]
+type Tab = 'general' | 'record' | 'keys' | 'float' | 'guides' | 'privacy'
+const TABS: [Tab, string, IconName][] = [['general', 'General', 'set'], ['record', 'Recording', 'record'], ['keys', 'Shortcuts', 'keys'], ['float', 'Floating button', 'float'], ['guides', 'Guides', 'guide'], ['privacy', 'Privacy', 'shield']]
+const INSIDE: [string, string][] = [['1 to 7', 'Change mode while capturing'], ['Esc', 'Cancel a capture or close the clipboard'], ['↑ ↓ Enter', 'Choose an item in the clipboard and copy it'], ['Delete', 'Remove the chosen clipboard item or shape'], ['A, B, N, X', 'Arrow, box, note and blur in Mark up'], ['T', 'Read the text in Mark up'], ['G', 'Background in Mark up'], ['Ctrl + Z', 'Undo in Mark up']]
 const appName = (exe: string) => { const n = exe.replace(/\.exe$/i, ''); return n[0].toUpperCase() + n.slice(1) }
 
 type Press = Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'code'>
@@ -33,7 +35,13 @@ export function SettingsView({ active }: { active: boolean }) {
   const [now, setNow] = useState<string[]>([])
   const [apps, setApps] = useState<string[] | null>(null)
   const [used, setUsed] = useState<number | null>(null)
+  /** Choosing a language to add, or the code of the one that is being downloaded */
+  const [adding, setAdding] = useState<string | null>(null)
+  const [noLanguage, setNoLanguage] = useState('')
   const [fail, setFail] = useState('')
+  const [brand, setB] = useState<Brand>(NO_BRAND)
+  useEffect(() => { getBrand().then(setB) }, [])
+  const dress = (v: Partial<Brand>) => { const b = { ...brand, ...v }; setB(b); setFail(''); setBrand(b).catch((e) => setFail(String(e))) }
   const update = useUpdate()
   const first = useRef(true)
   const load = useCallback(async () => {
@@ -98,7 +106,21 @@ export function SettingsView({ active }: { active: boolean }) {
               <div className="seg">{[25, 50, 100, 500].map((n) => <button key={n} aria-pressed={set.limit === n} onClick={() => save({ limit: n })}>{n}</button>)}</div></div>
             <div className="row"><div><b>Space used</b></div><span className="value">{used == null ? '' : megabytes(used)}</span></div>
           </>)}
-          {group('After a snip or recording', flag('saveFile', 'Also save as a file', 'In Pictures or Videos, in the Ovisha Snip folder'))}
+          {group('Text in pictures', <div className="chips">
+            {set.languages.map((c) => <button key={c} disabled={set.languages.length === 1} aria-label={`Remove ${LANGUAGES[c]}`} onClick={() => save({ languages: set.languages.filter((x) => x !== c) })}>{LANGUAGES[c] ?? c}<Icon name="x" /></button>)}
+            {adding == null && <button className="dash" onClick={() => { setAdding(''); setNoLanguage('') }}><Icon name="plus" />Add language</button>}
+          </div>, 'Text is read on this computer. Fewer languages read faster.')}
+          {adding != null && noLanguage && <p className="alert" role="alert">{noLanguage}</p>}
+          {adding != null && group('Choose a language', <div className="chips">
+            {Object.entries(LANGUAGES).filter(([c]) => !set.languages.includes(c)).map(([c, name]) => <button key={c} disabled={!!adding} onClick={async () => {
+              setNoLanguage('')
+              if (!BUILT_IN.includes(c)) { setAdding(c); try { await call('add_language', { code: c }) } catch (e) { setNoLanguage(String(e)); return setAdding('') } }
+              save({ languages: [...set.languages, c] }); setAdding(null)
+            }}>{adding === c ? 'Downloading' : name}</button>)}
+            <button className="dash" disabled={!!adding} onClick={() => setAdding(null)}>Cancel</button>
+          </div>, 'A new language is downloaded once. It is smaller than 6 MB.')}
+          {group('After a snip or recording', <>{flag('animate', 'Fly into the floating button', 'A short animation shows that it is saved and ready to paste')}{flag('saveFile', 'Also save as a file', 'In Pictures or Videos, in the Ovisha Snip folder')}</>)}
+          {group('Look', <div className="row"><div><b>Colors</b></div><div className="seg">{([['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, name]) => <button key={id} aria-pressed={set.theme === id} onClick={() => save({ theme: id })}>{name}</button>)}</div></div>)}
           {group('Windows', flag('startWithWindows', 'Start with Windows'))}
           {update && group('Updates', <>
             {flag('autoUpdate', 'Update by itself', 'Downloads new versions in the background')}
@@ -151,6 +173,18 @@ export function SettingsView({ active }: { active: boolean }) {
               {flag('floatFade', 'See-through when not in use')}
             </>)}
           </>}
+        </>}
+
+        {tab === 'guides' && <>
+          {group('Your brand', <>
+            <div className="row"><div><b>Logo</b></div>
+              {brand.logo && <img className="logo" src={brand.logo} alt="Your logo" />}
+              <label className="pill pickfile">{brand.logo ? 'Change' : 'Choose picture'}<input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) readLogo(f).then((logo) => dress({ logo }), (x) => setFail(String(x))) }} /></label>
+              {brand.logo && <button className="icon" aria-label="Remove logo" title="Remove logo" onClick={() => dress({ logo: '' })}><Icon name="trash" size={16} /></button>}
+            </div>
+            <div className="row"><div><b>Name</b></div><input className="text" aria-label="Name" placeholder="Company name" value={brand.name} maxLength={80} onChange={(e) => dress({ name: e.target.value })} /></div>
+            <div className="row"><div><b>Color</b></div><input type="color" aria-label="Color" value={brand.color} onChange={(e) => dress({ color: e.target.value })} />{brand.color.toLowerCase() !== NO_BRAND.color.toLowerCase() && <button className="pill" onClick={() => dress({ color: NO_BRAND.color })}>Reset</button>}</div>
+          </>, 'Shown on guides you export as PDF, Word, PowerPoint or a web page.')}
         </>}
 
         {tab === 'privacy' && <>

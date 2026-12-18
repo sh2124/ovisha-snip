@@ -78,3 +78,40 @@ pub struct WinRect {
 pub fn bitrate(w: u32, h: u32, fps: u32) -> u32 {
     ((w as u64 * h as u64 * fps as u64 * 65 / 1000) as u32).clamp(1_200_000, 16_000_000)
 }
+
+#[cfg(target_os = "windows")]
+mod windows_clicks;
+#[cfg(target_os = "windows")]
+pub use windows_clicks::{front, paste, point_at, watch_clicks, wheel};
+
+/// Kind of thing that was clicked, for the words of a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum What {
+    Button,
+    Choice,
+    Field,
+    Tab,
+    Link,
+    Other,
+}
+
+pub struct Click {
+    pub img: image::RgbaImage,
+    /// In the picture
+    pub x: i32,
+    pub y: i32,
+    pub screen: (i32, i32),
+    pub right: bool,
+    pub at: std::time::Instant,
+    pub name: String,
+    pub what: What,
+}
+
+/// The part of the screen for one step: the window, with the program behind it when the window is only a menu.
+/// Rectangles are left, top, right, bottom. A small window alone says little, so then it is the whole screen.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn picture_area(win: [i32; 4], with: Option<[i32; 4]>, screen: [i32; 4]) -> [i32; 4] {
+    let r = with.map_or(win, |o| [win[0].min(o[0]), win[1].min(o[1]), win[2].max(o[2]), win[3].max(o[3])]);
+    let r = [r[0].max(screen[0]), r[1].max(screen[1]), r[2].min(screen[2]), r[3].min(screen[3])];
+    if r[2] - r[0] < 280 || r[3] - r[1] < 180 { screen } else { r }
+}

@@ -85,13 +85,13 @@ fn title_of(h: HWND) -> String {
     String::from_utf16_lossy(&t[..n])
 }
 
-fn pid_of(h: HWND) -> u32 {
+pub fn pid_of(h: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     pid
 }
 
-fn exe_of(h: HWND) -> Option<String> {
+pub fn exe_of(h: HWND) -> Option<String> {
     if h.is_invalid() {
         return None;
     }
@@ -246,45 +246,6 @@ pub fn watch_clipboard(on_change: impl Fn() + Send + 'static) {
     });
 }
 
-/// Reads text in a picture with the text recognition that is part of Windows. Nothing leaves the computer.
-pub fn read_text(img: &RgbaImage) -> Result<String, String> {
-    use ::windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-    use ::windows::Media::Ocr::OcrEngine;
-    use ::windows::Storage::Streams::DataWriter;
-    use ::windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
-
-    let max = OcrEngine::MaxImageDimension().unwrap_or(2600);
-    // Small screen text is recognised better when enlarged.
-    let up = if img.width().max(img.height()) * 2 <= max { 2.0 } else { (max as f32 / img.width().max(img.height()) as f32).min(1.0) };
-    let img = if up == 1.0 {
-        img.clone()
-    } else {
-        image::imageops::resize(img, ((img.width() as f32 * up) as u32).max(1), ((img.height() as f32 * up) as u32).max(1), image::imageops::FilterType::CatmullRom)
-    };
-    std::thread::spawn(move || {
-        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
-        let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| "Windows has no text recognition language installed".to_string())?;
-        let mut px = img.as_raw().clone();
-        for p in px.chunks_exact_mut(4) {
-            p.swap(0, 2);
-        }
-        let run = || -> ::windows::core::Result<String> {
-            let writer = DataWriter::new()?;
-            writer.WriteBytes(&px)?;
-            let bmp = SoftwareBitmap::CreateCopyFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, img.width() as i32, img.height() as i32)?;
-            let found = engine.RecognizeAsync(&bmp)?.get()?;
-            let mut lines = Vec::new();
-            for l in found.Lines()? {
-                lines.push(l.Text()?.to_string());
-            }
-            Ok(lines.join("\r\n"))
-        };
-        run().map_err(|e| format!("Windows could not read the text: {}", e.message()))
-    })
-    .join()
-    .map_err(|_| "Windows could not read the text".to_string())?
-}
-
 #[cfg(test)]
 mod tests {
     //! Run on Windows with `cargo test -- --test-threads=1`. They use the real screen and clipboard.
@@ -367,7 +328,7 @@ mod tests {
 
     #[test]
     fn reading_text_never_crashes() {
-        let r = read_text(&RgbaImage::from_pixel(200, 60, image::Rgba([255; 4])));
+        let r = read_words(&RgbaImage::from_pixel(200, 60, image::Rgba([255; 4])));
         println!("{r:?}");
     }
 }

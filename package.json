@@ -2,7 +2,7 @@
   "name": "ovisha-snip",
   "private": true,
   "license": "MIT",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
     "tauri": "tauri",
     "app:dev": "tauri dev",
     "app:build": "tauri build",
+    "test": "node --experimental-strip-types --no-warnings tests/words.test.ts",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {
@@ -23,9 +24,13 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
     "@tauri-apps/api": "^2.13.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/hin": "^1.0.0",
+    "@tesseract.js-data/mar": "^1.0.0",
     "docx": "^9.18.0",
     "pptxgenjs": "^4.0.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0"
   }
 }

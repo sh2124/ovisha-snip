@@ -6,16 +6,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Everything a shortcut can do, with its first shortcut. An empty one means no shortcut.
-pub const ACTIONS: [(&str, &str); 11] = [
+pub const ACTIONS: [(&str, &str); 15] = [
     ("area", "Alt+Shift+S"),
     ("window", "Alt+Shift+2"),
     ("full", "Alt+Shift+3"),
     ("free", "Alt+Shift+4"),
     ("repeat", "Alt+Shift+5"),
     ("record", "Alt+Shift+1"),
+    ("steps", "Alt+Shift+G"),
+    ("scroll", "Alt+Shift+7"),
+    ("pin", "Alt+Shift+P"),
     ("text", "Alt+Shift+T"),
     ("color", "Alt+Shift+6"),
     ("panel", "Alt+Shift+V"),
+    ("replies", "Alt+Shift+R"),
     ("float", "Alt+Shift+0"),
     ("home", ""),
 ];
@@ -27,7 +31,13 @@ pub struct Settings {
     pub save_text: bool,
     pub save_images: bool,
     pub save_file: bool,
+    /// Captures fly into the floating button
+    pub animate: bool,
     pub auto_update: bool,
+    /// `system`, `light` or `dark`
+    pub theme: String,
+    /// Languages to look for in pictures, as short codes
+    pub languages: Vec<String>,
     pub start_with_windows: bool,
     pub limit: u32,
     pub blocked: Vec<String>,
@@ -50,7 +60,10 @@ impl Default for Settings {
             save_text: true,
             save_images: true,
             save_file: false,
+            animate: true,
             auto_update: true,
+            theme: "system".into(),
+            languages: ["eng", "hin", "mar"].map(String::from).to_vec(),
             start_with_windows: true,
             limit: 50,
             blocked: ["1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe"].map(String::from).to_vec(),

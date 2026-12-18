@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type Item = { id: number; kind: 'snip' | 'image' | 'video' | 'text' | 'color' | 'step'; text: string | null; w: number; h: number; ms: number; created: number; pinned: boolean; marked: boolean; rev: number }
 export type Settings = {
-  saveSnips: boolean; saveText: boolean; saveImages: boolean; saveFile: boolean; autoUpdate: boolean; startWithWindows: boolean
+  saveSnips: boolean; saveText: boolean; saveImages: boolean; saveFile: boolean; animate: boolean; autoUpdate: boolean; theme: 'system' | 'light' | 'dark'; languages: string[]; startWithWindows: boolean
   limit: number; blocked: string[]; keys: Record<string, string>
   floatOn: boolean; floatButtons: string[]; floatVertical: boolean; floatFade: boolean
   recMic: boolean; recSystem: boolean; recPointer: boolean; recClicks: boolean

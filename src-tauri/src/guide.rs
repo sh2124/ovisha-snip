@@ -83,3 +83,89 @@ pub fn copy_guide(app: AppHandle, html: String, text: String, a: State<App>) -> 
 pub fn open_guide(app: AppHandle, id: i64) -> R<()> {
     open_tab(&app, "guide", id)
 }
+
+/// Words for a step: what to do with the thing that was clicked.
+pub fn words(name: &str, what: platform::What, verb: &str) -> String {
+    use platform::What::*;
+    let name = name.lines().next().unwrap_or("").trim();
+    if name.is_empty() {
+        return format!("{verb} here");
+    }
+    let short: String = if name.chars().count() > 60 { name.chars().take(57).collect::<String>().trim_end().to_string() + "..." } else { name.into() };
+    match what {
+        _ if verb != "Click" => format!("{verb} “{short}”"),
+        Choice => format!("Choose “{short}”"),
+        Field => format!("Click the “{short}” field"),
+        Tab => format!("Open the “{short}” tab"),
+        Link => format!("Open “{short}”"),
+        Button => format!("Click “{short}”"),
+        // A large area has the name of a whole page. That would be misleading.
+        Other => format!("{verb} here"),
+    }
+}
+
+/// A picture of the click with a ring on it. The ring can be moved or removed in mark up.
+pub fn step_from(app: &AppHandle, c: &platform::Click) -> R<Step> {
+    let u = (c.img.width().max(c.img.height()) as f32 / 890.0).clamp(0.8, 4.0);
+    let mut view = c.img.clone();
+    spot(&mut view, c.x as f32, c.y as f32, u);
+    let shapes = json!({ "shapes": [{ "id": 1, "tool": "spot", "style": "line", "color": "#FF6A13", "w": 4.0 * u, "u": u, "text": "", "pts": [{ "x": c.x, "y": c.y }] }], "crop": null }).to_string();
+    let a = app.state::<App>();
+    let st = a.store.lock().unwrap();
+    let id = st.add_picture("step", &c.img, st.settings().limit)?;
+    st.save_markup(id, &shapes, &view)?;
+    Ok(Step { title: words(&c.name, c.what, if c.right { "Right-click" } else { "Click" }), text: String::new(), item: Some(id) })
+}
+
+/// The same ring as `spot` in `draw.ts`.
+fn spot(img: &mut RgbaImage, cx: f32, cy: f32, u: f32) {
+    let (r, w) = (22.0 * u, 4.0 * u);
+    let reach = (r + w) as i32 + 1;
+    for y in (cy as i32 - reach).max(0)..(cy as i32 + reach).min(img.height() as i32) {
+        for x in (cx as i32 - reach).max(0)..(cx as i32 + reach).min(img.width() as i32) {
+            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            let line = (w / 2.0 + 0.5 - (d - r).abs()).clamp(0.0, 1.0);
+            let fill = if d < r { 0.16 } else { 0.0 };
+            let a = line.max(fill);
+            let p = img.get_pixel_mut(x as u32, y as u32);
+            for (v, o) in p.0.iter_mut().zip([255.0, 106.0, 19.0]) {
+                *v = (*v as f32 * (1.0 - a) + o * a).round() as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use platform::What::*;
+
+    #[test]
+    fn words_of_a_step() {
+        assert_eq!(words("Export", Button, "Click"), "Click “Export”");
+        assert_eq!(words("Save as...", Choice, "Click"), "Choose “Save as...”");
+        assert_eq!(words("नाव", Field, "Click"), "Click the “नाव” field");
+        assert_eq!(words("Report.docx", Choice, "Double-click"), "Double-click “Report.docx”");
+        assert_eq!(words("Inbox - Mail", Other, "Click"), "Click here");
+        assert_eq!(words("  ", Button, "Right-click"), "Right-click here");
+        assert!(words(&"a".repeat(200), Button, "Click").chars().count() < 70);
+    }
+
+    #[test]
+    fn the_picture_shows_the_program_behind_a_menu() {
+        let screen = [0, 0, 1920, 1080];
+        assert_eq!(platform::picture_area([100, 100, 900, 700], None, screen), [100, 100, 900, 700]);
+        assert_eq!(platform::picture_area([850, 130, 1100, 400], Some([100, 100, 900, 700]), screen), [100, 100, 1100, 700]);
+        assert_eq!(platform::picture_area([-8, -8, 1928, 1040], None, screen), [0, 0, 1920, 1040]);
+        // The taskbar alone is only a strip.
+        assert_eq!(platform::picture_area([0, 1040, 1920, 1080], None, screen), screen);
+    }
+
+    #[test]
+    fn the_ring_stays_inside_the_picture() {
+        let mut i = RgbaImage::from_pixel(100, 80, image::Rgba([255; 4]));
+        spot(&mut i, 2.0, 78.0, 1.0);
+        assert_eq!(i.get_pixel(24, 78).0, [255, 106, 19, 255]);
+        assert_eq!(i.get_pixel(60, 20).0, [255; 4]);
+    }
+}
