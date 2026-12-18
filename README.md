@@ -1,12 +1,67 @@
-# Ovisha Snip
+![Ovisha Snip: snip, record and explain anything on your Windows screen](docs/banner.png)
 
-Snipping tool, screen recorder, mark up, guide builder and clipboard history for Windows 10 and 11. Built with Rust (Tauri 2) and React.
+# Ovisha Snip: free snipping tool and screen recorder for Windows
 
-![Mark up, video, guide and slides](docs/screens.png)
+Take screenshots, record your screen, draw on pictures, build step-by-step guides and keep a clipboard history, in one small app for Windows 10 and 11. No account, nothing is uploaded, and it installs in about 8 MB.
 
 ## Download
 
-Get the file that ends in `setup.exe` from the [newest release](https://github.com/sh2124/ovisha-snip/releases/latest). It updates by itself after that.
+1. Open the [newest release](https://github.com/sh2124/ovisha-snip/releases/latest) and download the file that ends in `setup.exe`.
+2. Open it and choose Install. Windows may show a warning because the app is not signed with a paid certificate yet: choose More info, then Run anyway.
+
+After that it updates by itself.
+
+## What it does
+
+### Snip
+
+Press `Alt + Shift + S` and drag. You can also snip a window, the full screen or any shape, copy text out of a picture, or pick a color. Every snip is copied right away.
+
+![Choosing a part of the screen to snip](docs/snip.png)
+
+### Mark up
+
+Add arrows in eight styles, notes, numbers, boxes and highlights, or blur private details. The original picture stays safe, so you can change or remove anything later.
+
+![An arrow, a note and a highlight on a snip](docs/markup.png)
+
+### Record
+
+Press `Alt + Shift + 1` to record an area, one window or the full screen, with or without sound. Save a picture of any moment while you record.
+
+![Recording a part of the screen](docs/record.png)
+
+Trim the video and share it as MP4 or GIF.
+
+![Trimming a recording](docs/video.png)
+
+### Guides
+
+Select your pictures and choose Make guide. Add a few words to each step and export it as PDF, Word, PowerPoint or a web page.
+
+![A guide with two steps](docs/guide.png)
+
+### Clipboard history
+
+Press `Alt + Shift + V` to see what you copied before.
+
+![The clipboard history](docs/clipboard.png)
+
+### Library
+
+All your snips, recordings, texts and guides in one window with tabs.
+
+![The library with two pictures selected](docs/library.png)
+
+## Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Alt + Shift + S` | New snip |
+| `Alt + Shift + 1` | Start or stop recording |
+| `Alt + Shift + V` | Open the clipboard |
+
+You can change these and add more in Settings. A small floating button does the same with the mouse.
 
 ## Run it from the code
 
