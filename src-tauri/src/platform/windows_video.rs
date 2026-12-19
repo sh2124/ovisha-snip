@@ -375,3 +375,99 @@ pub fn to_front(id: i64) {
 }
 
 
+
+/// A picture or a piece of sound from a video. Times are in 100 ns from the start of the file.
+pub enum Sample {
+    /// NV12, exactly the size of the recording
+    Video { time: i64, nv12: Vec<u8> },
+    /// Left and right, 48 000 times a second
+    Audio { time: i64, pcm: Vec<i16> },
+}
+
+/// Reads a video with Media Foundation, from the full picture just before `from` on.
+/// Pictures and sound come mixed, in the order of the file.
+pub struct Reader {
+    r: IMFSourceReader,
+    w: u32,
+    h: u32,
+    sound: bool,
+    video_done: bool,
+    audio_done: bool,
+    _media: Media,
+}
+
+impl Reader {
+    pub fn open(path: &Path, w: u32, h: u32, from: i64) -> R<Self> {
+        let media = Media::start()?;
+        let fail = why("Windows could not read the video");
+        unsafe {
+            let mut a = None;
+            MFCreateAttributes(&mut a, 1).map_err(&fail)?;
+            let a = a.unwrap();
+            // Lets the graphics card decode, which is several times faster.
+            a.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1).map_err(&fail)?;
+            a.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1).map_err(&fail)?;
+            let r = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), &a).map_err(&fail)?;
+            const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+            const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+            let t = MFCreateMediaType().map_err(&fail)?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(&fail)?;
+            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).map_err(&fail)?;
+            r.SetCurrentMediaType(VIDEO, None, &t).map_err(&fail)?;
+            let sound = audio_type(&MFAudioFormat_PCM, 192000).and_then(|t| r.SetCurrentMediaType(AUDIO, None, &t)).is_ok();
+            if from > 0 {
+                r.SetCurrentPosition(&windows::core::GUID::zeroed(), &from.into()).map_err(&fail)?;
+            }
+            Ok(Self { r, w, h, sound, video_done: false, audio_done: !sound, _media: media })
+        }
+    }
+    pub fn has_audio(&self) -> bool {
+        self.sound
+    }
+    pub fn next(&mut self) -> R<Option<Sample>> {
+        let fail = why("Windows could not read the video");
+        unsafe {
+            loop {
+                if self.video_done && self.audio_done {
+                    return Ok(None);
+                }
+                let (mut stream, mut flags, mut time, mut sample) = (0u32, 0u32, 0i64, None);
+                self.r.ReadSample(MF_SOURCE_READER_ANY_STREAM.0 as u32, 0, Some(&mut stream), Some(&mut flags), Some(&mut time), Some(&mut sample)).map_err(&fail)?;
+                let is_video = self.r.GetCurrentMediaType(stream).and_then(|t| t.GetGUID(&MF_MT_MAJOR_TYPE)).map_err(&fail)? == MFMediaType_Video;
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    if is_video { self.video_done = true } else { self.audio_done = true }
+                    continue;
+                }
+                let Some(sample) = sample else { continue };
+                let buf = sample.ConvertToContiguousBuffer().map_err(&fail)?;
+                let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+                buf.Lock(&mut p, None, Some(&mut n)).map_err(&fail)?;
+                let data = std::slice::from_raw_parts(p, n as usize);
+                let out = if is_video {
+                    // Decoders add rows and columns, for example 1088 rows for 1080.
+                    let t = self.r.GetCurrentMediaType(stream).map_err(&fail)?;
+                    let size = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(pair(self.w, self.h));
+                    let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or((size >> 32) as u32) as usize;
+                    let rows = n as usize * 2 / 3 / stride.max(1);
+                    let (w, h) = (self.w as usize, self.h as usize);
+                    if stride < w || rows < h {
+                        let _ = buf.Unlock();
+                        return Err("Windows gave a video picture of another size".into());
+                    }
+                    let mut nv12 = vec![0u8; w * h * 3 / 2];
+                    for y in 0..h {
+                        nv12[y * w..][..w].copy_from_slice(&data[y * stride..][..w]);
+                    }
+                    for y in 0..h / 2 {
+                        nv12[(h + y) * w..][..w].copy_from_slice(&data[(rows + y) * stride..][..w]);
+                    }
+                    Sample::Video { time, nv12 }
+                } else {
+                    Sample::Audio { time, pcm: data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect() }
+                };
+                let _ = buf.Unlock();
+                return Ok(Some(out));
+            }
+        }
+    }
+}

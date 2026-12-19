@@ -1,4 +1,6 @@
 mod anim;
+mod edit;
+mod timing;
 mod audio;
 mod phone;
 mod platform;
@@ -871,11 +873,88 @@ fn clipboard_changed(app: &AppHandle) {
 struct Items {
     items: Vec<Item>,
     current: i64,
+    folders: Vec<store::Folder>,
 }
 
 #[tauri::command(async)]
 fn list_items(a: State<App>) -> R<Items> {
-    Ok(Items { items: a.store.lock().unwrap().list()?, current: a.current.load(SeqCst) })
+    let st = a.store.lock().unwrap();
+    Ok(Items { items: st.list()?, current: a.current.load(SeqCst), folders: st.folders()? })
+}
+
+#[tauri::command(async)]
+fn folder(app: AppHandle, what: String, id: i64, name: String, a: State<App>) -> R<i64> {
+    let r = a.store.lock().unwrap().folder(&what, id, &name)?;
+    changed(&app);
+    let _ = app.emit("guides", ());
+    Ok(r)
+}
+
+#[tauri::command(async)]
+fn sort_items(app: AppHandle, items: Vec<i64>, guides: Vec<i64>, folder: Option<i64>, tag: Option<String>, on: bool, a: State<App>) -> R<()> {
+    a.store.lock().unwrap().sort(&items, &guides, folder, tag.as_deref(), on)?;
+    changed(&app);
+    let _ = app.emit("guides", ());
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn edit_text(app: AppHandle, id: i64, text: String, a: State<App>) -> R<()> {
+    a.store.lock().unwrap().edit_text(id, &text)?;
+    changed(&app);
+    Ok(())
+}
+
+/// Where suggestions and bug reports go.
+const MAILBOX: &str = "akshaylokhande2124@gmail.com";
+/// Longer web addresses are cut by some browsers.
+const LONGEST_URL: usize = 7000;
+
+#[tauri::command]
+fn mailbox() -> &'static str {
+    MAILBOX
+}
+
+fn web_escape(t: &str) -> String {
+    t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Opens an email in Gmail or the mail app, ready to send. When the message is too long for a web address,
+/// it is copied instead, and the result is false.
+#[tauri::command(async)]
+fn write_email(app: AppHandle, subject: String, body: String, gmail: bool) -> R<bool> {
+    let head = if gmail { format!("https://mail.google.com/mail/?view=cm&fs=1&to={}&su={}", web_escape(MAILBOX), web_escape(&subject)) } else { format!("mailto:{MAILBOX}?subject={}", web_escape(&subject)) };
+    let with_body = format!("{head}&body={}", web_escape(&body));
+    let fits = with_body.len() <= LONGEST_URL;
+    if !fits {
+        app.state::<App>().put(Content::Text(body))?;
+    }
+    platform::open_url(if fits { &with_body } else { &head })?;
+    Ok(fits)
+}
+
+/// Opens Google Translate in the browser. A long text is cut, and the result is then false.
+#[tauri::command(async)]
+fn translate(text: String, to: String) -> R<bool> {
+    let head = format!("https://translate.google.com/?sl=auto&tl={}&op=translate&text=", web_escape(&to));
+    let mut cut = text.trim().to_string();
+    let mut whole = true;
+    while head.len() + web_escape(&cut).len() > LONGEST_URL {
+        whole = false;
+        let keep = cut.char_indices().nth(cut.chars().count() * 9 / 10).map_or(0, |(i, _)| i);
+        cut.truncate(keep);
+    }
+    platform::open_url(&format!("{head}{}", web_escape(&cut)))?;
+    Ok(whole)
+}
+
+/// The size from Measure is copied as text, such as `320 × 48`.
+#[tauri::command(async)]
+fn finish_measure(app: AppHandle, text: String) -> R<()> {
+    end(&app);
+    keep_text(&app, "text", &text)?;
+    say(&app, "Size copied.", &text);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -1245,7 +1324,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             overlay_state, overlay_ready, start_capture, cancel_capture, finish_region, finish_color, list_items, copy_item, pin_item, remove_items, clear_items, undo_remove, open_editor, load_markup, text_job, text_done, add_language, language, copy_text, get_kept, set_kept, paste_reply, fly::fly_state, fly::fly_ready, fly::fly_landed, fly::use_code, fly::pin_to_screen, fly::pin_do, save_markup, get_settings,
-            set_settings, pause_keys, running_apps, take_tabs, get_item, storage, rec::choose_recording, rec::rec_state, rec::rec_do, rec::cam_do, rec::keys_size, phone::phone_open, phone::phone_answer, next_unread, set_found, rec::trim_video, rec::save_video, rec::add_frame, rec::gif_start, rec::gif_frame, rec::gif_end, guide::list_guides, guide::get_guide, guide::new_guide, guide::save_guide, guide::remove_guide, guide::add_steps, guide::export_guide, guide::copy_guide, guide::open_guide, update::update_state, update::check_update, update::install_update, open_settings, do_action, open_float, drag_float, toast_state, hide_window
+            set_settings, pause_keys, running_apps, take_tabs, get_item, storage, rec::choose_recording, rec::rec_state, rec::rec_do, rec::cam_do, rec::keys_size, phone::phone_open, phone::phone_answer, next_unread, set_found, rec::edit_video, rec::stop_edit, folder, sort_items, edit_text, mailbox, write_email, translate, finish_measure, rec::save_video, rec::add_frame, rec::gif_start, rec::gif_frame, rec::gif_end, guide::list_guides, guide::get_guide, guide::new_guide, guide::save_guide, guide::remove_guide, guide::add_steps, guide::export_guide, guide::copy_guide, guide::open_guide, update::update_state, update::check_update, update::install_update, open_settings, do_action, open_float, drag_float, toast_state, hide_window
         ])
         .on_window_event(|w, e| {
             if let (WindowEvent::Focused(false), "panel") = (e, w.label()) {
@@ -1269,7 +1348,9 @@ pub fn run() {
             if std::env::args().any(|x| x == "--quit") {
                 std::process::exit(0); // nothing was running
             }
-            let store = Store::open(&app.path().app_local_data_dir()?)?;
+            let data = app.path().app_local_data_dir()?;
+            timing::start(data.clone());
+            let store = Store::open(&data)?;
             let start = store.settings().start_with_windows;
             let float_at = store.note("float").and_then(|v| serde_json::from_str(&v).ok());
             app.manage(App {

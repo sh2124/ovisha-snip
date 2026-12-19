@@ -332,3 +332,10 @@ mod tests {
         println!("{r:?}");
     }
 }
+
+/// Opens a web page or a new email with the program Windows uses for it.
+pub fn open_url(url: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    // Without a shell in between, `&` in the address stays part of it.
+    std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn().map(|_| ()).map_err(|_| "Windows could not open your browser".into())
+}

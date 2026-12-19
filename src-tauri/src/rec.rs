@@ -554,26 +554,59 @@ pub fn serve(app: &AppHandle, id: i64, range: Option<&str>) -> Response<Vec<u8>>
     r.body(data).unwrap()
 }
 
-/// Makes a new video of the part between `from` and `to` (thousandths of a second), and answers its number.
+static EDIT_STOP: AtomicBool = AtomicBool::new(false);
+
+/// Makes a new video from parts of recordings, and answers its number. The screen hears `edited` with the percent done.
 #[tauri::command(async)]
-pub fn trim_video(app: AppHandle, id: i64, from: i64, to: i64, a: State<App>) -> R<i64> {
-    let (it, source, (new, path), limit) = {
-        let st = a.store.lock().unwrap();
-        (st.get(id)?, st.file(id, "video"), st.new_video()?, st.settings().limit)
-    };
-    if to - from < 100 {
+pub fn edit_video(app: AppHandle, parts: Vec<crate::edit::Part>, a: State<App>) -> R<i64> {
+    let first = parts.first().ok_or("There is nothing left to save")?.id;
+    if crate::edit::length(&parts) < 1_000_000 {
         return Err("That part is too short".into());
     }
+    let (it, (new, path), limit) = {
+        let st = a.store.lock().unwrap();
+        (st.get(first)?, st.new_video()?, st.settings().limit)
+    };
+    let sources: std::collections::HashMap<i64, (PathBuf, u32, u32)> = {
+        let st = a.store.lock().unwrap();
+        parts.iter().map(|p| st.get(p.id).map(|i| (p.id, (st.file(p.id, "video"), i.w, i.h)))).collect::<R<_>>()?
+    };
+    EDIT_STOP.store(false, SeqCst);
+    let started = Instant::now();
+    let (app2, p2, out) = (app.clone(), parts.clone(), path.clone());
     // On its own thread, because Windows video needs a thread without windows.
-    let (w, h, p) = (it.w, it.h, path);
-    std::thread::spawn(move || platform::trim(&source, &p, w, h, FPS, from * 10_000, to * 10_000)).join().map_err(|_| "The video could not be trimmed")??;
+    let done = std::thread::spawn(move || {
+        let last = std::sync::Mutex::new(-1i64);
+        crate::edit::render(&p2, |id| sources.get(&id).map(|(path, w, h)| crate::edit::Source { path: path.clone(), w: *w, h: *h }).ok_or_else(|| "A video in the edit is missing".to_string()), &out, (it.w, it.h), FPS, &EDIT_STOP, |share| {
+            let pct = (share * 100.0) as i64;
+            let mut l = last.lock().unwrap();
+            if pct != *l {
+                *l = pct;
+                let _ = app2.emit("edited", pct);
+            }
+        })
+    })
+    .join()
+    .map_err(|_| "The video could not be saved")?;
+    crate::timing::note("edit_video", started.elapsed(), &format!("{} parts, {:.1} s of video", parts.len(), crate::edit::length(&parts) as f64 / 1e7));
+    if let Err(e) = done {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
     let st = a.store.lock().unwrap();
-    let first = image::open(st.file(id, "thumb")).map_err(s)?.to_rgba8();
-    let first = image::imageops::resize(&first, w, h, image::imageops::FilterType::Triangle);
-    st.add_video(new, &first, to - from, limit)?;
+    let thumb = image::open(st.file(first, "thumb")).map_err(s)?.to_rgba8();
+    let thumb = image::imageops::resize(&thumb, it.w, it.h, image::imageops::FilterType::Triangle);
+    st.add_video(new, &thumb, crate::edit::length(&parts) / 10_000, limit)?;
+    st.same_place(first, new)?;
     drop(st);
     changed(&app);
     Ok(new)
+}
+
+/// Stops saving an edited video.
+#[tauri::command]
+pub fn stop_edit() {
+    EDIT_STOP.store(true, SeqCst);
 }
 
 #[tauri::command(async)]
