@@ -1,0 +1,10 @@
+{
+  "version": "0.8.0",
+  "pub_date": "2026-12-19T04:28:22.225Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR0RwYlpLMWRXaE43YVhoeVpXQkVNUnhuTzRmcmpCdWIrSXRpQlN1TWp4Zmx4S3ZYdm5VQjl1SUFxNGJmOHdlVE9tbktWa21QckVPR0VVcVVhR1BjcjF0Qnh6cDBNT0FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjU0NDgwCWZpbGU6T3Zpc2hhIFNuaXBfMC44LjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuOC4wCjk5Q3BVcHpkbmk0d0J1UlBTMkN2M09GTjNHaGxDekpCaFdiV1kvMjdwVFZIdGxES1hBTENjc0t1WFdqQ0tVcnRweVlvUy8xMDZqdFhHb0xnMGtNVUNnPT0K",
+      "url": "https://github.com/sh2124/ovisha-snip/releases/download/v0.8.0/Ovisha-Snip-0.8.0-setup.exe"
+    }
+  }
+}
