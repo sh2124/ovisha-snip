@@ -339,3 +339,15 @@ pub fn open_url(url: &str) -> Result<(), String> {
     // Without a shell in between, `&` in the address stays part of it.
     std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn().map(|_| ()).map_err(|_| "Windows could not open your browser".into())
 }
+
+/// Cuts the window to a rounded rectangle (a circle when `corner` is the full size), so that clicks
+/// outside the shape go to the window below.
+pub fn round(w: &tauri::WebviewWindow, width: i32, height: i32, corner: i32) {
+    if let Ok(h) = w.hwnd() {
+        unsafe {
+            let r = CreateRoundRectRgn(0, 0, width + 1, height + 1, corner, corner);
+            // Windows owns the region from here on.
+            SetWindowRgn(HWND(h.0 as _), Some(r), true);
+        }
+    }
+}

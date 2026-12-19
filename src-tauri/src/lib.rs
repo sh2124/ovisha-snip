@@ -446,6 +446,7 @@ fn begin(app: &AppHandle, mode: &str, delay: u64) {
 }
 
 fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
+    rec::drawing_off(app);
     let mut hidden = hide(app, "panel") | hide(app, "float") | fly::stop(app);
     for left in (1..=delay).rev() {
         toast(app, Toast { title: "Get your screen ready".into(), body: "Open the menu or window you need.".into(), count: Some(left), ..Default::default() }, 20);
@@ -562,6 +563,8 @@ struct OverlayState {
     video: bool,
     active: bool,
     windows: Vec<WinRect>,
+    /// Number of screens, to offer each one for a recording
+    screens: usize,
 }
 
 #[tauri::command]
@@ -570,7 +573,7 @@ fn overlay_state(index: usize, a: State<App>) -> Option<OverlayState> {
     let ses = g.as_ref()?;
     let (ox, oy, img) = ses.shots.get(index)?;
     let windows = ses.windows.iter().filter_map(|w| shot::on_monitor(w, *ox, *oy, img.width() as i32, img.height() as i32)).collect();
-    Some(OverlayState { token: ses.token, mode: ses.mode.clone(), video: ses.video, active: index == ses.active, windows })
+    Some(OverlayState { token: ses.token, mode: ses.mode.clone(), video: ses.video, active: index == ses.active, windows, screens: ses.shots.len() })
 }
 
 #[tauri::command]
@@ -1302,7 +1305,9 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             // The installer asks the running app to close.
-            if args.iter().any(|x| x == "--quit") { rec::finish_and_quit(app) } else { act(app, "home") }
+            // `--do record` (or any other action) starts it, for scripts and tests.
+            let action = args.iter().position(|x| x == "--do").and_then(|i| args.get(i + 1));
+            if args.iter().any(|x| x == "--quit") { rec::finish_and_quit(app) } else if let Some(what) = action { act(app, what) } else { act(app, "home") }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
@@ -1324,7 +1329,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             overlay_state, overlay_ready, start_capture, cancel_capture, finish_region, finish_color, list_items, copy_item, pin_item, remove_items, clear_items, undo_remove, open_editor, load_markup, text_job, text_done, add_language, language, copy_text, get_kept, set_kept, paste_reply, fly::fly_state, fly::fly_ready, fly::fly_landed, fly::use_code, fly::pin_to_screen, fly::pin_do, save_markup, get_settings,
-            set_settings, pause_keys, running_apps, take_tabs, get_item, storage, rec::choose_recording, rec::rec_state, rec::rec_do, rec::cam_do, rec::keys_size, phone::phone_open, phone::phone_answer, next_unread, set_found, rec::edit_video, rec::stop_edit, folder, sort_items, edit_text, mailbox, write_email, translate, finish_measure, rec::save_video, rec::add_frame, rec::gif_start, rec::gif_frame, rec::gif_end, guide::list_guides, guide::get_guide, guide::new_guide, guide::save_guide, guide::remove_guide, guide::add_steps, guide::export_guide, guide::copy_guide, guide::open_guide, update::update_state, update::check_update, update::install_update, open_settings, do_action, open_float, drag_float, toast_state, hide_window
+            set_settings, pause_keys, running_apps, take_tabs, get_item, storage, rec::choose_recording, rec::rec_state, rec::rec_do, rec::cam_do, rec::keys_size, rec::island_size, phone::phone_open, phone::phone_answer, next_unread, set_found, rec::edit_video, rec::stop_edit, folder, sort_items, edit_text, mailbox, write_email, translate, finish_measure, rec::save_video, rec::add_frame, rec::gif_start, rec::gif_frame, rec::gif_end, guide::list_guides, guide::get_guide, guide::new_guide, guide::save_guide, guide::remove_guide, guide::add_steps, guide::export_guide, guide::copy_guide, guide::open_guide, update::update_state, update::check_update, update::install_update, open_settings, do_action, open_float, drag_float, toast_state, hide_window
         ])
         .on_window_event(|w, e| {
             if let (WindowEvent::Focused(false), "panel") = (e, w.label()) {

@@ -2,7 +2,7 @@
 [data-theme="dark"] { --ink: #eceef2; --soft: #a3a9b5; --navy: #2f5fc4; --navy-hover: #3b6dd6; --mark: #8fb0f5; --warm: #ff9d62; --red: #ff8f85; --bg: #1a1c21; --card: #24272e; --tabs: #121317; --face: #2d3139; --track: #2d3139; --hover: #363b45; --press: #3a404b; --sel: #2a3854; --raised: #434955; --rail: #343943; --edge: rgb(255 255 255 / .28); --line: rgb(255 255 255 / .1); --off: #5b616d; --tip: #32363f; color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; overflow: hidden; background: var(--bg); color: var(--ink); font: 13px/1.45 "Inter Variable", "Nirmala UI", "Segoe UI", sans-serif; user-select: none; -webkit-user-select: none; cursor: default; }
-:is([data-view="overlay"], [data-view="toast"], [data-view="float"], [data-view="rec"], [data-view="frame"], [data-view="fly"], [data-view="cam"], [data-view="ink"], [data-view="keys"]) body { background: transparent; }
+:is([data-view="overlay"], [data-view="toast"], [data-view="float"], [data-view="rec"], [data-view="fly"], [data-view="cam"], [data-view="ink"], [data-view="keys"]) body { background: transparent; }
 h1, h2, p { margin: 0; }
 button, input, textarea { font: inherit; color: inherit; }
 textarea, input { user-select: text; -webkit-user-select: text; }
@@ -154,6 +154,8 @@ input[type="search"]:focus-visible { outline: 2px solid var(--mark); outline-off
 .rec p { margin: auto; color: var(--soft); }
 .rec .icon[aria-pressed="true"] { background: var(--sel); color: var(--mark); }
 .rec .out { position: relative; color: var(--soft); }
+.bar .out { position: relative; color: var(--soft); }
+.bar .out::after { content: ""; position: absolute; width: 20px; height: 2px; border-radius: 1px; background: currentColor; box-shadow: 0 0 0 1.5px var(--card); rotate: 45deg; }
 .rec .out::after { content: ""; position: absolute; width: 20px; height: 2px; border-radius: 1px; background: currentColor; box-shadow: 0 0 0 1.5px var(--card); rotate: 45deg; }
 .go { flex: 1; height: 32px; margin: 0 2px; border-radius: 8px; background: var(--navy); color: #fff; font-weight: 600; }
 .go:hover { background: var(--navy-hover); }
@@ -166,8 +168,6 @@ input[type="search"]:focus-visible { outline: 2px solid var(--mark); outline-off
 .end:hover { background: #a3211a; }
 .end.done { background: var(--navy); }
 .end.done:hover { background: var(--navy-hover); }
-.around { position: fixed; inset: 0; border: 3px dashed var(--orange); }
-.around.live { border: 3px solid #d4320c; }
 
 /* floating button */
 .float { position: fixed; inset: 0; display: flex; padding: 6px; }
@@ -468,3 +468,39 @@ select { height: 30px; max-width: 260px; padding: 0 8px; border: 0; border-radiu
 .progress .track { flex: 1; min-width: 60px; max-width: 220px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
 .progress .track i { display: block; height: 100%; border-radius: 3px; background: var(--orange); transition: width .2s linear; }
 .progress small { color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* the control island: black like a notch, never in the video */
+[data-view="rec"] body { overflow: hidden; }
+.island { position: fixed; left: 0; top: 0; width: max-content; height: 44px; padding: 0 5px 0 12px; border-radius: 22px; background: #0d0e11; color: #fff; display: flex; align-items: center; gap: 2px; animation: grow .28s cubic-bezier(.2, .9, .25, 1.15); color-scheme: dark; }
+.island .icon { width: 34px; height: 34px; border-radius: 17px; color: #e8eaef; transition: background .12s, scale .12s; }
+.island .icon:hover { background: rgb(255 255 255 / .14); }
+.island .icon:active { scale: .9; }
+.island .icon[aria-pressed="true"] { background: rgb(255 255 255 / .2); color: #fff; }
+.island .out { position: relative; color: #8d929c; }
+.island .out::after { content: ""; position: absolute; width: 20px; height: 2px; border-radius: 1px; background: currentColor; box-shadow: 0 0 0 1.5px #0d0e11; rotate: 45deg; }
+.island b { min-width: 44px; margin-right: 4px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.island .count { min-width: 0; }
+.island span { padding: 0 8px 0 2px; font-size: 12px; color: #b9bdc6; white-space: nowrap; }
+.island .note { color: #ffb37f; animation: fade .2s ease-out; }
+.island .dot { margin: 0 8px 0 0; background: #ff3b30; box-shadow: 0 0 0 0 rgb(255 59 48 / .6); animation: beat 1.6s ease-out infinite; }
+.island .dot.idle { background: #8d929c; animation: none; }
+.island strong { width: 30px; text-align: center; font-size: 22px; line-height: 1; color: #ffb37f; animation: tick .9s ease-out; }
+.island .pill { height: 32px; margin: 0 2px; border-radius: 16px; background: rgb(255 255 255 / .14); color: #fff; }
+.island .pill:hover { background: rgb(255 255 255 / .24); }
+.island .end { height: 32px; margin-left: 4px; border-radius: 16px; }
+.island .end.done { background: #2f5fc4; }
+.island .colors button { width: 24px; }
+.island .colors i { width: 16px; height: 16px; box-shadow: 0 0 0 1.5px rgb(255 255 255 / .35); }
+.island .colors button[aria-pressed="true"] i { box-shadow: 0 0 0 2px #fff; }
+@keyframes grow { from { scale: .6 .8; opacity: 0; } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes beat { 0% { box-shadow: 0 0 0 0 rgb(255 59 48 / .55); } 70%, 100% { box-shadow: 0 0 0 7px rgb(255 59 48 / 0); } }
+@media (prefers-reduced-motion: reduce) { .island, .island *, .whole { animation: none !important; transition: none !important; } }
+
+/* choosing what to record */
+.bar .icon b { font-size: 12px; }
+.bar .pill { height: 32px; margin: 0 1px; }
+.whole { position: absolute; inset: 0; margin: auto; width: fit-content; height: 56px; padding: 0 22px; border-radius: 28px; display: flex; align-items: center; gap: 10px; background: rgb(13 14 17 / .82); color: #fff; font-size: 16px; font-weight: 600; box-shadow: 0 8px 30px rgb(0 0 0 / .35); transition: scale .15s, background .15s; animation: fade .2s ease-out; }
+.whole:hover, .whole.lit { background: #0d0e11; scale: 1.05; }
+.lit { position: absolute; inset: 0; box-shadow: inset 0 0 0 4px var(--orange); pointer-events: none; animation: fade .12s ease-out; }
+.ink.off { cursor: default; background: transparent; }

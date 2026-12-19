@@ -60,6 +60,10 @@ pub struct Settings {
     pub cam: String,
     /// 0 small, 1 medium, 2 large
     pub cam_size: u8,
+    /// Seconds to count down before a recording starts
+    pub rec_wait: u8,
+    /// Shows a teleprompter while recording. It is never in the video.
+    pub rec_script: bool,
     /// Looks for text in new pictures, so that search finds it
     pub read_pictures: bool,
 }
@@ -92,6 +96,8 @@ impl Default for Settings {
             rec_cam: false,
             cam: String::new(),
             cam_size: 1,
+            rec_wait: 3,
+            rec_script: false,
             read_pictures: true,
         }
     }
