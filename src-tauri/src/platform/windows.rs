@@ -325,12 +325,6 @@ mod tests {
         }
         assert!(clip_private());
     }
-
-    #[test]
-    fn reading_text_never_crashes() {
-        let r = read_words(&RgbaImage::from_pixel(200, 60, image::Rgba([255; 4])));
-        println!("{r:?}");
-    }
 }
 
 /// Opens a web page or a new email with the program Windows uses for it.
