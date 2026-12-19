@@ -189,7 +189,7 @@ export function Overlay({ index }: { index: number }) {
           <span><i style={{ background: hex(at) }} />{hex(at)}</span>
         </div>
       )}
-      {video && st.screens > 1 && !drag && mode !== 'window' && <button className={lit === index ? 'whole lit' : 'whole'} onPointerDown={(e) => e.stopPropagation()} onClick={() => screen(index)}><Icon name="full" size={22} />Record screen {index + 1}</button>}
+      {video && st.screens > 1 && !st.active && !drag && mode !== 'window' && <button className={lit === index ? 'whole lit' : 'whole'} onPointerDown={(e) => e.stopPropagation()} onClick={() => screen(index)}><Icon name="full" size={22} />Record screen {index + 1}</button>}
       {lit === index && <div className="lit" />}
       {st.active && !drag && video && (
         <div className="bar" onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onPointerEnter={() => setAt(null)}>
