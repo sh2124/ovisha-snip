@@ -175,3 +175,52 @@ pub fn paste(to: i64) {
     all.extend([key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)]);
     unsafe { SendInput(&all, std::mem::size_of::<INPUT>() as i32) };
 }
+
+/// Where the mouse is, and whether its button went down in a window of another program.
+pub fn mouse() -> Option<(i32, i32, bool)> {
+    unsafe {
+        let mut p = POINT::default();
+        GetCursorPos(&mut p).ok()?;
+        // The lowest bit is set when it was pressed since the last look, also very shortly.
+        let down = GetAsyncKeyState(VK_LBUTTON.0 as i32) != 0;
+        Some((p.x, p.y, down && pid_of(GetAncestor(WindowFromPoint(p), GA_ROOT)) != std::process::id()))
+    }
+}
+
+type KeySend = Box<dyn Fn(String)>;
+thread_local!(static KEYS: RefCell<Option<KeySend>> = const { RefCell::new(None) });
+
+/// Calls `send` with shortcuts such as `Ctrl + C`. Ordinary typing is never looked at, so no password can show up in a video.
+pub fn watch_keys(stop: Arc<AtomicBool>, send: impl Fn(String) + Send + 'static) {
+    KEYS.set(Some(Box::new(send)));
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else { return };
+        let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), Some(module.into()), 0) else { return };
+        let timer = SetTimer(None, 0, 60, None);
+        let mut m = MSG::default();
+        while !stop.load(SeqCst) && GetMessageW(&mut m, None, 0, 0).as_bool() {
+            DispatchMessageW(&m);
+        }
+        let _ = KillTimer(None, timer);
+        let _ = UnhookWindowsHookEx(hook);
+    }
+    KEYS.set(None);
+}
+
+unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code >= 0 && (w.0 as u32 == WM_KEYDOWN || w.0 as u32 == WM_SYSKEYDOWN) {
+        let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+        let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
+        // The right Alt key types letters in many languages.
+        if !held(VK_RMENU) {
+            if let Some(t) = super::key_words(k.vkCode as u16, held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT), held(VK_LWIN) || held(VK_RWIN)) {
+                KEYS.with_borrow(|s| {
+                    if let Some(s) = s {
+                        s(t);
+                    }
+                });
+            }
+        }
+    }
+    CallNextHookEx(None, code, w, l)
+}

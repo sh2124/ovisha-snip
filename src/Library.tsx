@@ -57,7 +57,7 @@ export function Library({ active }: { active: boolean }) {
   }, [active, picked, remove])
 
   const find = q.trim().toLowerCase(), has = (...t: (string | null)[]) => !find || t.some((x) => x?.toLowerCase().includes(find))
-  const shown = show === 'guides' ? [] : items.filter((i) => (show === 'all' || (show === 'pictures' ? isPic(i) : show === 'videos' ? i.kind === 'video' : !isPic(i) && i.kind !== 'video')) && has(i.text))
+  const shown = show === 'guides' ? [] : items.filter((i) => (show === 'all' || (show === 'pictures' ? isPic(i) : show === 'videos' ? i.kind === 'video' : !isPic(i) && i.kind !== 'video')) && has(i.text, i.found))
   const books = show === 'guides' || (show === 'all' && find) ? guides.filter((g) => has(g.title, g.intro, ...g.steps.flatMap((s) => [s.title, s.text]))) : []
   const flip = (id: number) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
   const open = (i: Item) => {
@@ -71,7 +71,7 @@ export function Library({ active }: { active: boolean }) {
     <div className="library">
       <header>
         <div className="seg">{SHOW.map(([id, label]) => <button key={id} aria-pressed={show === id} onClick={() => { setShow(id); setPicked([]) }}>{label}</button>)}</div>
-        <input ref={search} type="search" aria-label="Search text and guides" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input ref={search} type="search" aria-label="Search text, guides and words in pictures" placeholder="Search, also in pictures" value={q} onChange={(e) => setQ(e.target.value)} />
         {update?.stage === 'ready' && <button className="pill fresh" title={`Restarts the app with version ${update.version}`} onClick={() => ask('install_update').catch(() => {})}><i />Update</button>}
         <button className="icon" aria-label="Settings" title="Settings" onClick={() => run('open_settings', { tab: null })}><Icon name="set" /></button>
         <button className="pill" onClick={() => act('record')}><Icon name="record" size={16} />Record</button>

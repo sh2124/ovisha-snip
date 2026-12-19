@@ -12,12 +12,20 @@ pub struct Rec {
     /// Saved moments, or steps
     frames: u32,
     note: String,
+    /// Drawing on the screen: `pen`, `arrow` or nothing
+    draw: &'static str,
+    ink: String,
 }
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// The control bar, shadow included.
-const BAR: (f64, f64) = (308.0, 64.0);
+const BAR: (f64, f64) = (344.0, 64.0);
+/// The camera, for each size
+const CAM: [f64; 3] = [150.0, 210.0, 290.0];
+/// Large enough to scan the QR code in it
+const CAM_CODE: f64 = 330.0;
+const KEYS: (f64, f64) = (360.0, 72.0);
 /// Width of the line around the recorded area.
 const LINE: i32 = 3;
 
@@ -26,6 +34,16 @@ pub fn windows(app: &AppHandle) -> tauri::Result<()> {
     let w = window(app, "frame", "Ovisha Snip area").inner_size(100.0, 100.0).min_inner_size(10.0, 10.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
     let _ = w;
     Ok(())
+}
+
+/// `cam`, `ink` and `keys` are made when a recording first needs them, so that the app starts quickly.
+/// They are part of the video, so they are not protected from it.
+fn extra(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
+    if let Some(w) = app.get_webview_window(label) {
+        return Some(w);
+    }
+    let title = format!("Ovisha Snip {}", match label { "cam" => "camera", "ink" => "drawing", _ => "keys" });
+    window(app, label, &title).inner_size(100.0, 100.0).min_inner_size(10.0, 10.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).build().ok()
 }
 
 fn place_frame(app: &AppHandle, x: i32, y: i32, t: &Target) {
@@ -53,9 +71,148 @@ fn place_bar(app: &AppHandle, t: &Target) {
     let _ = w.show();
 }
 
+/// In the left bottom corner of the area, or around its middle when its size changes.
+fn place_cam(app: &AppHandle, side: f64) {
+    let a = app.state::<App>();
+    let Some(w) = app.get_webview_window("cam") else { return };
+    let Some(t) = a.rec.lock().unwrap().as_ref().map(|r| r.target.clone()) else { return };
+    let mid = (t.x + t.w as i32 / 2, t.y + t.h as i32 / 2);
+    let k = app.monitor_from_point(mid.0 as f64, mid.1 as f64).ok().flatten().map_or(1.0, |m| m.scale_factor());
+    let d = (side * k).min(t.w.min(t.h) as f64 * 0.8).max(60.0) as i32;
+    let shown = w.is_visible().unwrap_or(false);
+    let (x, y) = match (shown, w.outer_position(), w.outer_size()) {
+        (true, Ok(p), Ok(z)) => (p.x + (z.width as i32 - d) / 2, p.y + (z.height as i32 - d) / 2),
+        _ => (t.x + (16.0 * k) as i32, t.y + t.h as i32 - d - (16.0 * k) as i32),
+    };
+    let (x, y) = (x.clamp(t.x, (t.x + t.w as i32 - d).max(t.x)), y.clamp(t.y, (t.y + t.h as i32 - d).max(t.y)));
+    platform::place(&w, x, y, d as u32, d as u32);
+}
+
+fn show_cam(app: &AppHandle, on: bool) {
+    if on {
+        extra(app, "cam");
+        let size = app.state::<App>().settings().cam_size.min(2) as usize;
+        place_cam(app, CAM[size]);
+        if let Some(w) = app.get_webview_window("cam") {
+            let _ = w.show();
+        }
+        place_cam(app, CAM[size]);
+    } else {
+        hide(app, "cam");
+        crate::phone::close(app);
+    }
+    let _ = app.emit_to("cam", "cam", on);
+}
+
+/// `drag`, `size` (the next one), `code` (large, for the QR code), `fit` (back to normal) or `close`.
+#[tauri::command(async)]
+pub fn cam_do(app: AppHandle, win: WebviewWindow, what: String, a: State<App>) -> R<()> {
+    let mut set = a.settings();
+    match what.as_str() {
+        "drag" => win.start_dragging().map_err(s)?,
+        "code" => place_cam(&app, CAM_CODE),
+        "fit" => place_cam(&app, CAM[set.cam_size.min(2) as usize]),
+        "size" => {
+            set.cam_size = (set.cam_size + 1) % 3;
+            let size = set.cam_size as usize;
+            apply(&app, set)?;
+            place_cam(&app, CAM[size]);
+        }
+        _ => {
+            set.rec_cam = false;
+            apply(&app, set)?;
+            show_cam(&app, false);
+            tell(&app);
+        }
+    }
+    Ok(())
+}
+
+/// Size of the shown shortcut inside its window, in the units of the screen page
+static KEYS_SIZE: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+
+#[tauri::command]
+pub fn keys_size(w: f64, h: f64) {
+    *KEYS_SIZE.lock().unwrap() = (w, h);
+}
+
+/// The camera and the shown shortcut on the screen. The zoom leaves them alone.
+fn fixed(app: &AppHandle) -> Vec<crate::zoom::Fixed> {
+    let at = |label: &str| {
+        let w = app.get_webview_window(label).filter(|w| w.is_visible().unwrap_or(false))?;
+        let (p, z) = (w.outer_position().ok()?, w.outer_size().ok()?);
+        Some((p.x + z.width as i32 / 2, p.y + z.height as i32 / 2, z.width.min(z.height) as i32 / 2, w.scale_factor().unwrap_or(1.0)))
+    };
+    let mut all = vec![];
+    if let Some((x, y, r, _)) = at("cam") {
+        all.push([x, y, r, r, r]);
+    }
+    if let Some((x, y, _, k)) = at("keys") {
+        let (w, h) = *KEYS_SIZE.lock().unwrap();
+        all.push([x, y, (w * k / 2.0) as i32, (h * k / 2.0) as i32, (13.0 * k) as i32]);
+    }
+    all
+}
+
+/// Shows or hides the sheet to draw on. The bar has to stay above it.
+fn show_ink(app: &AppHandle, t: &Target, on: bool) {
+    let _ = app.emit_to("ink", "rec", ());
+    if !on {
+        hide(app, "ink");
+        let _ = app.global_shortcut().unregister("Escape");
+        return;
+    }
+    if let Some(w) = extra(app, "ink") {
+        platform::place(&w, t.x, t.y, t.w, t.h);
+        let _ = w.show();
+        platform::place(&w, t.x, t.y, t.w, t.h);
+    }
+    for label in ["cam", "rec"] {
+        if let Some(w) = app.get_webview_window(label).filter(|w| w.is_visible().unwrap_or(false)) {
+            let _ = w.set_always_on_top(false);
+            let _ = w.set_always_on_top(true);
+        }
+    }
+    let _ = app.global_shortcut().on_shortcut("Escape", |app, _, e| {
+        if e.state == ShortcutState::Pressed {
+            let app = app.clone();
+            std::thread::spawn(move || rec_do(app.clone(), "nodraw".into(), app.state()));
+        }
+    });
+}
+
+/// Shortcuts that are pressed show up at the bottom of the area.
+fn show_keys(app: &AppHandle, t: &Target, stop: Arc<AtomicBool>) {
+    let (app, t) = (app.clone(), t.clone());
+    std::thread::spawn(move || {
+        let shown = Arc::new(AtomicU64::new(0));
+        let h = app.clone();
+        platform::watch_keys(stop, move |text| {
+            let (app, t, shown) = (h.clone(), t.clone(), shown.clone());
+            let no = shown.fetch_add(1, SeqCst) + 1;
+            // The watcher must be quick, so the rest happens elsewhere.
+            std::thread::spawn(move || {
+                let Some(w) = extra(&app, "keys") else { return };
+                let mid = (t.x + t.w as i32 / 2, t.y + t.h as i32 / 2);
+                let k = app.monitor_from_point(mid.0 as f64, mid.1 as f64).ok().flatten().map_or(1.0, |m| m.scale_factor());
+                let (kw, kh) = ((KEYS.0 * k) as i32, (KEYS.1 * k) as i32);
+                let _ = app.emit_to("keys", "keys", text);
+                platform::place(&w, mid.0 - kw / 2, t.y + t.h as i32 - kh - (20.0 * k) as i32, kw as u32, kh as u32);
+                let _ = w.show();
+                std::thread::sleep(Duration::from_millis(1500));
+                if shown.load(SeqCst) == no {
+                    hide(&app, "keys");
+                }
+            });
+        });
+        hide(&app, "keys");
+    });
+}
+
 fn tell(app: &AppHandle) {
     let _ = app.emit_to("rec", "rec", ());
     let _ = app.emit_to("frame", "rec", ());
+    let _ = app.emit_to("ink", "rec", ());
 }
 
 /// The person chose what to record. Shows the line around it and the bar with Start.
@@ -74,7 +231,7 @@ pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Op
     let full = t.full;
     // Set first, so that the floating button does not come back when the capture screen closes.
     let control: Arc<Control> = Arc::default();
-    *app.state::<App>().rec.lock().unwrap() = Some(Rec { target: t.clone(), control: control.clone(), stage: if scroll { "scroll" } else { "ready" }, frames: 0, note: String::new() });
+    *app.state::<App>().rec.lock().unwrap() = Some(Rec { target: t.clone(), control: control.clone(), stage: if scroll { "scroll" } else { "ready" }, frames: 0, note: String::new(), draw: "", ink: INK.into() });
     end(&app);
     if let Some(id) = window {
         platform::to_front(id);
@@ -96,6 +253,15 @@ pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Op
         scrolling(&app, t, control);
         return Ok(());
     }
+    let set = app.state::<App>().settings();
+    if set.rec_cam {
+        show_cam(&app, true);
+    }
+    // Ready before Start, so that nothing has to wait for them later.
+    if set.rec_keys {
+        extra(&app, "keys");
+    }
+    extra(&app, "ink");
     // The line goes with a window that is moved.
     if let Some(id) = window {
         std::thread::spawn(move || {
@@ -124,15 +290,20 @@ pub struct RecState {
     note: String,
     mic: bool,
     system: bool,
+    cam: bool,
+    draw: &'static str,
+    ink: String,
 }
 
 #[tauri::command]
 pub fn rec_state(a: State<App>) -> Option<RecState> {
     let set = a.settings();
-    a.rec.lock().unwrap().as_ref().map(|r| RecState { stage: r.stage, ms: r.control.millis.load(SeqCst), paused: r.control.paused.load(SeqCst), frames: r.frames, note: r.note.clone(), mic: set.rec_mic, system: set.rec_system })
+    a.rec.lock().unwrap().as_ref().map(|r| RecState { stage: r.stage, ms: r.control.millis.load(SeqCst), paused: r.control.paused.load(SeqCst), frames: r.frames, note: r.note.clone(), mic: set.rec_mic, system: set.rec_system, cam: set.rec_cam, draw: r.draw, ink: r.ink.clone() })
 }
 
-/// `start`, `pause`, `frame`, `stop`, `cancel`, `mic` or `system`.
+const INK: &str = "#FF6A13";
+
+/// `start`, `pause`, `frame`, `stop`, `cancel`, `mic`, `system`, `cam`, `pen`, `arrow`, `nodraw`, `wipe`, or a color to draw with.
 #[tauri::command(async)]
 pub fn rec_do(app: AppHandle, what: String, a: State<App>) -> R<()> {
     match what.as_str() {
@@ -140,6 +311,35 @@ pub fn rec_do(app: AppHandle, what: String, a: State<App>) -> R<()> {
             let mut set = a.settings();
             if what == "mic" { set.rec_mic = !set.rec_mic } else { set.rec_system = !set.rec_system }
             apply(&app, set)?;
+        }
+        "cam" => {
+            let mut set = a.settings();
+            set.rec_cam = !set.rec_cam;
+            let on = set.rec_cam;
+            apply(&app, set)?;
+            show_cam(&app, on);
+        }
+        "pen" | "arrow" | "nodraw" => {
+            let (t, was, now) = {
+                let mut g = a.rec.lock().unwrap();
+                let Some(r) = g.as_mut().filter(|r| r.stage == "on") else { return Ok(()) };
+                let was = r.draw;
+                r.draw = match what.as_str() {
+                    "pen" => "pen",
+                    "arrow" => "arrow",
+                    _ => "",
+                };
+                (r.target.clone(), was, r.draw)
+            };
+            if was.is_empty() != now.is_empty() {
+                show_ink(&app, &t, !now.is_empty());
+            }
+        }
+        "wipe" => drop(app.emit_to("ink", "wipe", ())),
+        c if c.starts_with('#') && c.len() == 7 => {
+            if let Some(r) = a.rec.lock().unwrap().as_mut() {
+                r.ink = c.into();
+            }
         }
         "start" => start(&app),
         "stop" => {
@@ -169,6 +369,10 @@ fn close(app: &AppHandle) {
     *app.state::<App>().rec.lock().unwrap() = None;
     hide(app, "rec");
     hide(app, "frame");
+    if hide(app, "ink") {
+        let _ = app.global_shortcut().unregister("Escape");
+    }
+    show_cam(app, false);
     show_float(app);
 }
 
@@ -254,7 +458,11 @@ fn run(app: &AppHandle, target: &Target, control: &Control) -> R<i64> {
     let a = app.state::<App>();
     let set = a.settings();
     let (id, path) = a.store.lock().unwrap().new_video()?;
-    let o = Options { mic: set.rec_mic, system: set.rec_system, pointer: set.rec_pointer, clicks: set.rec_clicks };
+    let o = Options { mic: set.rec_mic, system: set.rec_system, pointer: set.rec_pointer, clicks: set.rec_clicks, zoom: set.rec_zoom };
+    let keys_off: Arc<AtomicBool> = Arc::default();
+    if set.rec_keys {
+        show_keys(app, target, keys_off.clone());
+    }
     let warn = |what: &str| {
         if let Some(r) = a.rec.lock().unwrap().as_mut() {
             r.note = if what == "microphone" { "No mic".into() } else { "No sound".into() };
@@ -274,7 +482,9 @@ fn run(app: &AppHandle, target: &Target, control: &Control) -> R<i64> {
             }
         });
     };
-    let done = record::record(target, &o, control, &path, warn, frame)?;
+    let done = record::record(target, &o, control, &path, warn, frame, || fixed(app));
+    keys_off.store(true, SeqCst);
+    let done = done?;
     a.store.lock().unwrap().add_video(id, &done.first, done.millis as i64, set.limit)?;
     changed(app);
     Ok(id)
@@ -475,7 +685,7 @@ pub fn start_steps(app: &AppHandle) {
         if g.is_some() {
             return;
         }
-        *g = Some(Rec { target: t.clone(), control: control.clone(), stage: "steps", frames: 0, note: String::new() });
+        *g = Some(Rec { target: t.clone(), control: control.clone(), stage: "steps", frames: 0, note: String::new(), draw: "", ink: INK.into() });
     }
     hide(app, "float");
     hide(app, "panel");

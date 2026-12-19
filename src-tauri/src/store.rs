@@ -51,6 +51,17 @@ pub struct Settings {
     pub rec_system: bool,
     pub rec_pointer: bool,
     pub rec_clicks: bool,
+    /// Moves in on clicks
+    pub rec_zoom: bool,
+    /// Shows shortcuts that are pressed
+    pub rec_keys: bool,
+    pub rec_cam: bool,
+    /// Number of the camera from the web view, `phone`, or empty for the first one
+    pub cam: String,
+    /// 0 small, 1 medium, 2 large
+    pub cam_size: u8,
+    /// Looks for text in new pictures, so that search finds it
+    pub read_pictures: bool,
 }
 
 impl Default for Settings {
@@ -76,6 +87,12 @@ impl Default for Settings {
             rec_system: true,
             rec_pointer: true,
             rec_clicks: true,
+            rec_zoom: false,
+            rec_keys: false,
+            rec_cam: false,
+            cam: String::new(),
+            cam_size: 1,
+            read_pictures: true,
         }
     }
 }
@@ -95,6 +112,8 @@ pub struct Item {
     pub marked: bool,
     /// Changes when the picture changes, so the screen never shows an old one.
     pub rev: i64,
+    /// Text that was read in a picture
+    pub found: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -147,6 +166,8 @@ impl Store {
         .map_err(s)?;
         // Added in version 0.3
         let _ = db.execute("ALTER TABLE items ADD COLUMN ms INTEGER NOT NULL DEFAULT 0", []);
+        // Added in version 0.7. NULL means that nobody looked yet.
+        let _ = db.execute("ALTER TABLE items ADD COLUMN found TEXT", []);
         let st = Self { db, dir: pics };
         st.drop_where("deleted>0")?; // also recordings that were never finished
         st.tidy_guides()?;
@@ -181,17 +202,17 @@ impl Store {
     }
 
     pub fn list(&self) -> R<Vec<Item>> {
-        let mut q = self.db.prepare("SELECT id,kind,text,w,h,created,pinned,marked,rev,ms FROM items WHERE deleted=0 AND kind<>'step' ORDER BY created DESC, id DESC").map_err(s)?;
+        let mut q = self.db.prepare("SELECT id,kind,text,w,h,created,pinned,marked,rev,ms,found FROM items WHERE deleted=0 AND kind<>'step' ORDER BY created DESC, id DESC").map_err(s)?;
         let rows = q.query_map([], Self::row).map_err(s)?;
         rows.collect::<Result<_, _>>().map_err(s)
     }
 
     pub fn get(&self, id: i64) -> R<Item> {
-        self.db.query_row("SELECT id,kind,text,w,h,created,pinned,marked,rev,ms FROM items WHERE id=?1", [id], Self::row).map_err(|_| "That item is no longer in the history".into())
+        self.db.query_row("SELECT id,kind,text,w,h,created,pinned,marked,rev,ms,found FROM items WHERE id=?1", [id], Self::row).map_err(|_| "That item is no longer in the history".into())
     }
 
     fn row(r: &rusqlite::Row) -> rusqlite::Result<Item> {
-        Ok(Item { id: r.get(0)?, kind: r.get(1)?, text: r.get(2)?, w: r.get(3)?, h: r.get(4)?, created: r.get(5)?, pinned: r.get(6)?, marked: r.get(7)?, rev: r.get(8)?, ms: r.get(9)? })
+        Ok(Item { id: r.get(0)?, kind: r.get(1)?, text: r.get(2)?, w: r.get(3)?, h: r.get(4)?, created: r.get(5)?, pinned: r.get(6)?, marked: r.get(7)?, rev: r.get(8)?, ms: r.get(9)?, found: r.get(10)? })
     }
 
     fn now() -> i64 {
@@ -307,8 +328,17 @@ impl Store {
         self.get(id)?;
         view.save(self.file(id, "view")).map_err(s)?;
         self.thumb(id, view)?;
-        self.db.execute("UPDATE items SET shapes=?2, marked=1, rev=rev+1, w=?3, h=?4 WHERE id=?1", params![id, shapes, view.width(), view.height()]).map_err(s)?;
+        self.db.execute("UPDATE items SET shapes=?2, marked=1, found=NULL, rev=rev+1, w=?3, h=?4 WHERE id=?1", params![id, shapes, view.width(), view.height()]).map_err(s)?;
         Ok(())
+    }
+
+    /// The newest picture whose text nobody looked for yet
+    pub fn unread(&self) -> Option<i64> {
+        self.db.query_row("SELECT id FROM items WHERE deleted=0 AND found IS NULL AND kind IN ('snip','image') ORDER BY created DESC, id DESC LIMIT 1", [], |r| r.get(0)).ok()
+    }
+
+    pub fn set_found(&self, id: i64, text: &str) -> R<()> {
+        self.db.execute("UPDATE items SET found=?2 WHERE id=?1", params![id, text]).map_err(s).map(|_| ())
     }
 
     pub fn pin(&self, id: i64, on: bool) -> R<()> {

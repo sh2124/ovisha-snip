@@ -2,7 +2,7 @@
 
 # Ovisha Snip: free snipping tool and screen recorder for Windows
 
-Take screenshots, record your screen, draw on pictures, build step-by-step guides and keep a clipboard history, in one small app for Windows 10 and 11. No account, nothing is uploaded, and the download is only 11 MB.
+Take screenshots, record your screen, draw on pictures, build step-by-step guides and keep a clipboard history, in one small app for Windows 10 and 11. No account, nothing is uploaded, and the download is only 12 MB.
 
 ## Download
 
@@ -48,6 +48,15 @@ Press `Alt + Shift + 1` to record an area, one window or the full screen, with o
 
 ![Recording a part of the screen](docs/record.png)
 
+While you record you can also:
+
+- **Draw on the screen**: choose the pencil on the bar, then draw or add arrows. Press `Esc` when you are done.
+- **Zoom in on clicks**: the video moves closer where you click, and back after two seconds. Turn it on in Settings, Recording.
+- **Show shortcuts** such as `Ctrl + C` in the video. What you type is never shown. Turn it on in Settings, Recording.
+- **Show yourself** in a round picture. Drag it anywhere, or change its size.
+
+**Your phone can be the camera.** Choose My phone over Wi-Fi in Settings, Recording. When the camera opens, scan the QR code with your phone. Both have to be on the same Wi-Fi, and nothing has to be installed on the phone. The phone warns once about the connection, because the page comes straight from your computer: choose Advanced, then continue. Windows may ask to let Ovisha Snip through the firewall: allow it for private networks.
+
 Trim the video and share it as MP4 or GIF.
 
 ![Trimming a recording](docs/video.png)
@@ -72,7 +81,7 @@ Keep texts you send often, such as your address. Press `Alt + Shift + R` and cli
 
 ### Library
 
-All your snips, recordings, texts and guides in one window with tabs, in light or dark.
+All your snips, recordings, texts and guides in one window with tabs, in light or dark. Search also finds words inside your pictures.
 
 ![The library with two pictures selected](docs/library.png)
 
@@ -107,7 +116,7 @@ Set up once: in the repository settings, under Secrets and variables, Actions, a
 
 For every new version, commit your work and run:
 
-    npm run release 0.6.1
+    npm run release 0.7.1
 
 GitHub builds, signs and publishes it.
 
@@ -134,6 +143,10 @@ On Windows these also check real screen capture and the real clipboard, so they 
 | `src-tauri/src/shot.rs` | Cutting the snip out of the frozen screen |
 | `src-tauri/src/lib.rs` | Windows, shortcuts, tray and the actions the screens call |
 | `src-tauri/src/rec.rs`, `record.rs`, `audio.rs` | Recording: the bar, the timing, the sound |
+| `src-tauri/src/zoom.rs` | Zoom on clicks |
+| `src-tauri/src/phone.rs`, `phone.html` | The phone as a camera: a small page that the phone opens |
+| `src/Cam.tsx` | The camera in a recording |
+| `src/Ink.tsx` | Drawing and shortcuts in a recording |
 | `src-tauri/src/platform/windows_video.rs` | Screen frames, and MP4 writing and trimming with Windows Media Foundation |
 | `src-tauri/src/platform/linux_video.rs` | Stand-in for development, uses ffmpeg |
 | `src-tauri/src/anim.rs` | GIF writing |

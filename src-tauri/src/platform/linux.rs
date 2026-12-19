@@ -89,6 +89,27 @@ pub fn point_at(x: i32, y: i32) {
 pub fn wheel(_: i32, _: i32, by: i32) {
     xdo(&["click", "--repeat", &by.abs().to_string(), "--delay", "5", if by > 0 { "5" } else { "4" }]);
 }
+/// Where the mouse is, and whether its button is down
+pub fn mouse() -> Option<(i32, i32, bool)> {
+    let (c, n) = x11rb::connect(None).ok()?;
+    let p = c.query_pointer(c.setup().roots[n].root).ok()?.reply().ok()?;
+    Some((p.root_x as i32, p.root_y as i32, u16::from(p.mask) & 0x100 != 0))
+}
+/// Only Ctrl with a few letters, to try the screen
+pub fn watch_keys(stop: std::sync::Arc<std::sync::atomic::AtomicBool>, send: impl Fn(String) + Send + 'static) {
+    let Ok((c, _)) = x11rb::connect(None) else { return };
+    let mut was = None;
+    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let Some(k) = c.query_keymap().ok().and_then(|r| r.reply().ok()) else { return };
+        let on = |n: usize| k.keys[n / 8] & (1 << (n % 8)) != 0;
+        let now = if on(37) { [(54, "C"), (55, "V"), (39, "S"), (52, "Z")].iter().find(|x| on(x.0)).map(|x| x.1) } else { None };
+        if let (Some(l), true) = (now, now != was) {
+            send(format!("Ctrl + {l}"));
+        }
+        was = now;
+    }
+}
 pub fn front() -> i64 {
     0
 }

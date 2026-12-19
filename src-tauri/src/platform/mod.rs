@@ -82,7 +82,7 @@ pub fn bitrate(w: u32, h: u32, fps: u32) -> u32 {
 #[cfg(target_os = "windows")]
 mod windows_clicks;
 #[cfg(target_os = "windows")]
-pub use windows_clicks::{front, paste, point_at, watch_clicks, wheel};
+pub use windows_clicks::{front, mouse, paste, point_at, watch_clicks, watch_keys, wheel};
 
 /// Kind of thing that was clicked, for the words of a step.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,4 +114,53 @@ pub fn picture_area(win: [i32; 4], with: Option<[i32; 4]>, screen: [i32; 4]) -> 
     let r = with.map_or(win, |o| [win[0].min(o[0]), win[1].min(o[1]), win[2].max(o[2]), win[3].max(o[3])]);
     let r = [r[0].max(screen[0]), r[1].max(screen[1]), r[2].min(screen[2]), r[3].min(screen[3])];
     if r[2] - r[0] < 280 || r[3] - r[1] < 180 { screen } else { r }
+}
+
+/// Words for a pressed key. `None` for everything that could be ordinary typing.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn key_words(key: u16, ctrl: bool, alt: bool, shift: bool, win: bool) -> Option<String> {
+    let (name, alone) = match key {
+        0x30..=0x39 | 0x41..=0x5A => ((key as u8 as char).to_string(), false),
+        0x70..=0x7B => (format!("F{}", key - 0x6F), true),
+        0x08 => ("Backspace".into(), false),
+        0x09 => ("Tab".into(), true),
+        0x0D => ("Enter".into(), true),
+        0x1B => ("Esc".into(), true),
+        0x20 => ("Space".into(), false),
+        0x21 => ("Page Up".into(), false),
+        0x22 => ("Page Down".into(), false),
+        0x23 => ("End".into(), false),
+        0x24 => ("Home".into(), false),
+        0x25 => ("←".into(), false),
+        0x26 => ("↑".into(), false),
+        0x27 => ("→".into(), false),
+        0x28 => ("↓".into(), false),
+        0x2C => ("Print Screen".into(), true),
+        0x2E => ("Delete".into(), true),
+        0xBB => ("+".into(), false),
+        0xBD => ("-".into(), false),
+        _ => return None,
+    };
+    if !alone && !ctrl && !alt && !win {
+        return None;
+    }
+    let mut all: Vec<&str> = [(ctrl, "Ctrl"), (win, "Win"), (alt, "Alt"), (shift, "Shift")].iter().filter(|x| x.0).map(|x| x.1).collect();
+    all.push(&name);
+    Some(all.join(" + "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_words;
+
+    #[test]
+    fn typing_is_never_shown() {
+        for k in 0x30..=0x5A {
+            assert_eq!(key_words(k, false, false, false, false), None);
+            assert_eq!(key_words(k, false, false, true, false), None);
+        }
+        assert_eq!(key_words(0x43, true, false, false, false).unwrap(), "Ctrl + C");
+        assert_eq!(key_words(0x53, false, false, true, true).unwrap(), "Win + Shift + S");
+        assert_eq!(key_words(0x0D, false, false, false, false).unwrap(), "Enter");
+    }
 }

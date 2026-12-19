@@ -4,6 +4,7 @@ import { call, run, useEvent, useUpdate, type Settings } from './api'
 import { Icon, type IconName } from './Icon'
 import { Switch } from './Switch'
 import { getBrand, NO_BRAND, readLogo, setBrand, type Brand } from './brand'
+import { cameras } from './Cam'
 import { BUILT_IN, LANGUAGES } from './languages'
 
 type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
@@ -42,6 +43,13 @@ export function SettingsView({ active }: { active: boolean }) {
   const [brand, setB] = useState<Brand>(NO_BRAND)
   useEffect(() => { getBrand().then(setB) }, [])
   const dress = (v: Partial<Brand>) => { const b = { ...brand, ...v }; setB(b); setFail(''); setBrand(b).catch((e) => setFail(String(e))) }
+  const [cams, setCams] = useState<MediaDeviceInfo[]>([])
+  useEffect(() => {
+    if (!active || tab !== 'record' || !navigator.mediaDevices) return
+    const f = () => cameras().then(setCams, () => {})
+    f(); navigator.mediaDevices.addEventListener('devicechange', f)
+    return () => navigator.mediaDevices.removeEventListener('devicechange', f)
+  }, [active, tab])
   const update = useUpdate()
   const first = useRef(true)
   const load = useCallback(async () => {
@@ -110,6 +118,7 @@ export function SettingsView({ active }: { active: boolean }) {
             {set.languages.map((c) => <button key={c} disabled={set.languages.length === 1} aria-label={`Remove ${LANGUAGES[c]}`} onClick={() => save({ languages: set.languages.filter((x) => x !== c) })}>{LANGUAGES[c] ?? c}<Icon name="x" /></button>)}
             {adding == null && <button className="dash" onClick={() => { setAdding(''); setNoLanguage('') }}><Icon name="plus" />Add language</button>}
           </div>, 'Text is read on this computer. Fewer languages read faster.')}
+          {group(null, flag('readPictures', 'Find text in pictures', 'Reads new snips in the background, so that search finds words in them'))}
           {adding != null && noLanguage && <p className="alert" role="alert">{noLanguage}</p>}
           {adding != null && group('Choose a language', <div className="chips">
             {Object.entries(LANGUAGES).filter(([c]) => !set.languages.includes(c)).map(([c, name]) => <button key={c} disabled={!!adding} onClick={async () => {
@@ -138,6 +147,17 @@ export function SettingsView({ active }: { active: boolean }) {
           {group('Mouse', <>
             {flag('recPointer', 'Show the pointer')}
             {flag('recClicks', 'Show a ring on clicks')}
+            {flag('recZoom', 'Zoom in on clicks', 'Moves closer where you click, and back after two seconds')}
+          </>)}
+          {group('Keyboard', flag('recKeys', 'Show shortcuts', 'Such as Ctrl + C. What you type is never shown.'))}
+          {group('Camera', <>
+            {flag('recCam', 'Show the camera', 'A round picture in a corner of the recording')}
+            <div className="row"><div><b>Camera</b>{set.cam === 'phone' && <small>A code to scan appears when you record</small>}</div>
+              <select aria-label="Camera" value={cams.some((c) => c.deviceId === set.cam) || set.cam === 'phone' ? set.cam : ''} onChange={(e) => save({ cam: e.target.value })}>
+                <option value="">{cams[0]?.label || 'First camera'}</option>
+                {cams.filter((c, i) => i > 0 || c.deviceId === set.cam).map((c, i) => <option key={c.deviceId} value={c.deviceId}>{c.label || `Camera ${i + 2}`}</option>)}
+                <option value="phone">My phone over Wi-Fi</option>
+              </select></div>
           </>)}
           <p className="plain">Videos are MP4, 30 frames a second. Full HD takes about 30 MB a minute.</p>
         </>}

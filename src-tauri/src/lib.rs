@@ -1,5 +1,6 @@
 mod anim;
 mod audio;
+mod phone;
 mod platform;
 mod fly;
 mod guide;
@@ -9,6 +10,7 @@ mod scroll;
 mod shot;
 mod store;
 mod update;
+mod zoom;
 
 use image::RgbaImage;
 use platform::WinRect;
@@ -99,6 +101,7 @@ struct App {
     reading: AtomicBool,
     fly: Mutex<Option<fly::Fly>>,
     pins: Mutex<HashMap<u32, fly::Pin>>,
+    phone: Mutex<Option<phone::Phone>>,
     /// The newest snip, its number in the history, and where it was on the screen
     last_cut: Mutex<Option<LastCut>>,
 }
@@ -144,12 +147,18 @@ impl App {
 // ---------- windows ----------
 
 fn window<'a>(app: &'a AppHandle, label: &str, title: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let mut args = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --use-fake-ui-for-media-stream".to_string();
+    // For tests, such as a camera that is not real
+    if cfg!(debug_assertions) {
+        args += &std::env::var("SNIP_BROWSER").map_or(String::new(), |a| format!(" {a}"));
+    }
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)
         .visible(false)
         .disable_drag_drop_handler()
+        // The last one: the camera does not need a second question inside the app, which loads only its own pages.
         // Tauri's own defaults, and: never guess that a window is covered. That guess left the capture screen unpainted.
-        .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows")
+        .additional_browser_args(&args)
 }
 
 const PANEL: (f64, f64) = (336.0, 560.0);
@@ -897,6 +906,23 @@ fn copy_item(app: AppHandle, id: i64, a: State<App>) -> R<()> {
     Ok(())
 }
 
+/// A picture to look for text in, when nothing more important is going on.
+#[tauri::command(async)]
+fn next_unread(a: State<App>) -> Option<i64> {
+    if !a.settings().read_pictures || a.busy.load(SeqCst) || a.rec.lock().unwrap().is_some() {
+        return None;
+    }
+    a.store.lock().unwrap().unread()
+}
+
+#[tauri::command(async)]
+fn set_found(app: AppHandle, id: i64, text: String, a: State<App>) -> R<()> {
+    let short: String = text.chars().take(6000).collect();
+    a.store.lock().unwrap().set_found(id, &short)?;
+    let _ = app.emit_to("main", "items", ());
+    Ok(())
+}
+
 #[tauri::command(async)]
 fn pin_item(app: AppHandle, id: i64, on: bool, a: State<App>) -> R<()> {
     a.store.lock().unwrap().pin(id, on)?;
@@ -1219,7 +1245,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             overlay_state, overlay_ready, start_capture, cancel_capture, finish_region, finish_color, list_items, copy_item, pin_item, remove_items, clear_items, undo_remove, open_editor, load_markup, text_job, text_done, add_language, language, copy_text, get_kept, set_kept, paste_reply, fly::fly_state, fly::fly_ready, fly::fly_landed, fly::use_code, fly::pin_to_screen, fly::pin_do, save_markup, get_settings,
-            set_settings, pause_keys, running_apps, take_tabs, get_item, storage, rec::choose_recording, rec::rec_state, rec::rec_do, rec::trim_video, rec::save_video, rec::add_frame, rec::gif_start, rec::gif_frame, rec::gif_end, guide::list_guides, guide::get_guide, guide::new_guide, guide::save_guide, guide::remove_guide, guide::add_steps, guide::export_guide, guide::copy_guide, guide::open_guide, update::update_state, update::check_update, update::install_update, open_settings, do_action, open_float, drag_float, toast_state, hide_window
+            set_settings, pause_keys, running_apps, take_tabs, get_item, storage, rec::choose_recording, rec::rec_state, rec::rec_do, rec::cam_do, rec::keys_size, phone::phone_open, phone::phone_answer, next_unread, set_found, rec::trim_video, rec::save_video, rec::add_frame, rec::gif_start, rec::gif_frame, rec::gif_end, guide::list_guides, guide::get_guide, guide::new_guide, guide::save_guide, guide::remove_guide, guide::add_steps, guide::export_guide, guide::copy_guide, guide::open_guide, update::update_state, update::check_update, update::install_update, open_settings, do_action, open_float, drag_float, toast_state, hide_window
         ])
         .on_window_event(|w, e| {
             if let (WindowEvent::Focused(false), "panel") = (e, w.label()) {
@@ -1270,6 +1296,7 @@ pub fn run() {
                 reading: AtomicBool::new(false),
                 fly: Mutex::default(),
                 pins: Mutex::default(),
+                phone: Mutex::default(),
                 last_cut: Mutex::default(),
             });
             let h = app.handle().clone();

@@ -4,7 +4,7 @@ import core from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
 import eng from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url'
 import hin from '@tesseract.js-data/hin/4.0.0_best_int/hin.traineddata.gz?url'
 import mar from '@tesseract.js-data/mar/4.0.0_best_int/mar.traineddata.gz?url'
-import { call, type Settings } from './api'
+import { call, load, pic, type Settings } from './api'
 import { real, textOf, type Word } from './words'
 
 // Reads text in pictures with Tesseract. Everything happens inside the app, also without internet.
@@ -62,4 +62,19 @@ export async function readJob() {
     const img = await createImageBitmap(new Blob([await call<ArrayBuffer>('text_job')], { type: 'image/png' }))
     await call('text_done', { text: textOf(await read(img)), error: '' })
   } catch (e) { await call('text_done', { text: '', error: String(e) }).catch(() => {}) }
+}
+
+let looking = false
+/** Looks for text in pictures that nobody looked at yet, one at a time, so that search finds it. */
+export async function readNew() {
+  if (looking) return
+  looking = true
+  try {
+    for (let id; (id = await call<number | null>('next_unread')) != null;) {
+      let text = ''
+      // With what was covered or blurred in mark up, because that should not be found.
+      try { text = textOf(await read(await load(pic(`item/${id}/view`)))) } catch (e) { if (String(e).includes('reader') || String(e).startsWith('A language')) return; console.error('read', e) }
+      await call('set_found', { id, text })
+    }
+  } catch (e) { console.error('read', e) } finally { looking = false }
 }

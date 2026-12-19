@@ -35,6 +35,7 @@ pub struct Options {
     pub system: bool,
     pub pointer: bool,
     pub clicks: bool,
+    pub zoom: bool,
 }
 
 pub struct Done {
@@ -76,7 +77,7 @@ pub fn to_image(bgra: &[u8], w: u32, h: u32) -> RgbaImage {
     RgbaImage::from_raw(w, h, px).expect("the size matches")
 }
 
-pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl Fn(&str), frame: impl Fn(RgbaImage, u64)) -> Result<Done, String> {
+pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl Fn(&str), frame: impl Fn(RgbaImage, u64), fixed: impl Fn() -> Vec<crate::zoom::Fixed>) -> Result<Done, String> {
     let (w, h) = size(t.w, t.h);
     let full = if (w, h) == (t.w & !1, t.h & !1) { (w, h) } else { (t.w, t.h) };
     let mut grab = Grabber::new(full, (w, h))?;
@@ -90,6 +91,7 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         warn("sound encoder");
     }
     let with_sound = enc.has_audio();
+    let (mut zoom, mut held, mut large, mut clean) = (crate::zoom::Zoom::default(), false, vec![], Vec::<u8>::new());
     let (mut nv12, mut first, mut last) = (vec![], None, None::<i64>);
     let (mut x, mut y) = (t.x, t.y);
     let mut samples = 0i64;
@@ -123,7 +125,37 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
             }
         }
         let n = n.max(last.map_or(0, |l| l + 1));
+        // Asked before the grab, which also looks at the button.
+        let mouse = if o.zoom { platform::mouse() } else { None };
         let px = grab.grab(x, y, o.pointer, o.clicks);
+        let mut px = px;
+        if o.zoom {
+            let part = |v: i32, from: i32, size: u32| (v - from) as f32 / size as f32;
+            let down = mouse.filter(|m| m.2).map(|m| (part(m.0, x, t.w), part(m.1, y, t.h))).filter(|p| (0.0..1.0).contains(&p.0) && (0.0..1.0).contains(&p.1));
+            // While the button is held it follows, as when something is dragged.
+            let news = down.filter(|_| !held || n % 6 == 0);
+            held = down.is_some();
+            if let Some(r) = zoom.next(n as f32 / FPS as f32, (n - last.unwrap_or(n - 1)) as f32 / FPS as f32, news) {
+                let k = w as f32 / t.w as f32;
+                let s = |v: i32| (v as f32 * k) as i32;
+                let parts: Vec<_> = fixed().into_iter().map(|[cx, cy, hw, hh, cr]| [s(cx - x), s(cy - y), s(hw), s(hh), s(cr)]).collect();
+                let from = if parts.is_empty() {
+                    px
+                } else {
+                    clean.clear();
+                    clean.extend_from_slice(px);
+                    for p in &parts {
+                        crate::zoom::cover(&mut clean, w as usize, h as usize, *p);
+                    }
+                    &clean
+                };
+                crate::zoom::enlarge(from, w as usize, h as usize, r, &mut large);
+                for p in parts {
+                    crate::zoom::keep(px, &mut large, w as usize, h as usize, p);
+                }
+                px = &large;
+            }
+        }
         to_nv12(px, w as usize, h as usize, &mut nv12);
         if first.is_none() {
             first = Some(to_image(px, w, h));
@@ -186,7 +218,7 @@ mod tests {
                 c.stop.store(true, SeqCst);
             });
             let t = Target { x: 60, y: 100, w: 401, h: 300, window: None, shift: (0, 0), full: false };
-            record(&t, &Options { mic: true, system: true, pointer: true, clicks: true }, &c, &a, |m| println!("no {m}"), |_, _| {}).unwrap()
+            record(&t, &Options { mic: true, system: true, pointer: true, clicks: true, zoom: true }, &c, &a, |m| println!("no {m}"), |_, _| {}, || vec![[100, 150, 30, 30, 30]]).unwrap()
         });
         println!("{} ms, {} bytes", done.millis, std::fs::metadata(&a).unwrap().len());
         assert!((1900..2700).contains(&done.millis));

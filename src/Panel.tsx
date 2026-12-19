@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ago, call, clock, isPic, run, thumb, useEvent, type Item, type Settings } from './api'
 import { Icon } from './Icon'
 import { Switch } from './Switch'
-import { readJob } from './read'
+import { readJob, readNew } from './read'
 import { Replies } from './Replies'
 
 type Tab = 'all' | 'pictures' | 'text' | 'pinned' | 'replies'
@@ -28,6 +28,12 @@ export function Panel() {
   const loadSet = useCallback(async () => setSet((await call<{ settings: Settings }>('get_settings')).settings), [])
   useEffect(() => { load(); loadSet() }, [load, loadSet])
   useEvent('items', load)
+  // Waits until nothing new has come for a while.
+  const quiet = useRef(0)
+  const later = useCallback(() => { clearTimeout(quiet.current); quiet.current = window.setTimeout(readNew, 5000) }, [])
+  useEffect(later, [later])
+  useEvent('items', later)
+  useEvent('settings', later)
   useEvent('read', readJob)
   useEvent('settings', loadSet)
   useEvent('replies', () => { setTab('replies'); setQ('') })
@@ -55,7 +61,7 @@ export function Panel() {
   const act = (cmd: string, args: Record<string, unknown>) => call(cmd, args).catch((e) => say(String(e)))
 
   const find = q.trim().toLowerCase()
-  const shown = items.filter((i) => (tab === 'all' || (tab === 'pinned' ? i.pinned : tab === 'pictures' ? seen(i) : !seen(i))) && (!find || (i.text ?? '').toLowerCase().includes(find)))
+  const shown = items.filter((i) => (tab === 'all' || (tab === 'pinned' ? i.pinned : tab === 'pictures' ? seen(i) : !seen(i))) && (!find || `${i.text ?? ''} ${i.found ?? ''}`.toLowerCase().includes(find)))
 
   return (
     <main className="panel">

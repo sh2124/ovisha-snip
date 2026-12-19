@@ -7,6 +7,8 @@ import { FloatButton } from './FloatButton'
 import { Main } from './Tabs'
 import { Overlay } from './Overlay'
 import { Panel } from './Panel'
+import { Cam } from './Cam'
+import { Ink, Keys } from './Ink'
 import { Fly } from './Fly'
 import { Pin } from './Pin'
 import { Frame, RecBar } from './Rec'
@@ -18,5 +20,5 @@ document.documentElement.dataset.view = kind
 watchTheme()
 if (import.meta.env.PROD) addEventListener('contextmenu', (e) => e.preventDefault())
 
-const view = kind === 'overlay' ? <Overlay index={Number(n)} /> : kind === 'main' ? <Main /> : kind === 'rec' ? <RecBar /> : kind === 'frame' ? <Frame /> : kind === 'float' ? <FloatButton /> : kind === 'fly' ? <Fly /> : kind === 'pin' ? <Pin /> : kind === 'toast' ? <Toast /> : <Panel />
+const view = kind === 'overlay' ? <Overlay index={Number(n)} /> : kind === 'main' ? <Main /> : kind === 'rec' ? <RecBar /> : kind === 'frame' ? <Frame /> : kind === 'float' ? <FloatButton /> : kind === 'cam' ? <Cam /> : kind === 'ink' ? <Ink /> : kind === 'keys' ? <Keys /> : kind === 'fly' ? <Fly /> : kind === 'pin' ? <Pin /> : kind === 'toast' ? <Toast /> : <Panel />
 createRoot(document.getElementById('root')!).render(view)

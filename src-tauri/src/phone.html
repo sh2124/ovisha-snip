@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Ovisha Snip camera</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#071d49;color:#fff;font:17px/1.45 system-ui,sans-serif}
+video{flex:1;min-height:0;width:100%;object-fit:cover;background:#05132f}video.front{transform:scaleX(-1)}
+main{padding:18px 20px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+p{margin:0;min-height:1.45em}button{height:50px;border:0;border-radius:14px;font:600 17px system-ui,sans-serif;background:#fff;color:#071d49}button.two{background:#ffffff24;color:#fff}[hidden]{display:none}
+</style></head><body>
+<video id="v" autoplay playsinline muted></video>
+<main><p id="t" role="status">Use this phone as the camera for Ovisha Snip.</p><button id="go">Start camera</button><button id="turn" class="two" hidden>Switch camera</button></main>
+<script>
+const v=document.getElementById('v'),t=document.getElementById('t'),go=document.getElementById('go'),turn=document.getElementById('turn')
+let pc,ch,front=true,busy=false,lock
+const say=x=>{t.textContent=x}
+async function camera(){
+  if(v.srcObject)v.srcObject.getTracks().forEach(x=>x.stop())
+  const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:front?'user':'environment',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}})
+  v.srcObject=s;v.className=front?'front':'';return s.getVideoTracks()[0]
+}
+const tell=()=>{if(ch&&ch.readyState==='open')ch.send(front?'front':'back')}
+async function start(){
+  if(busy)return;busy=true;go.hidden=true;say('Starting')
+  try{
+    const track=await camera()
+    if(pc)pc.close()
+    pc=new RTCPeerConnection();ch=pc.createDataChannel('side');ch.onopen=tell
+    pc.addTrack(track,v.srcObject)
+    const mine=pc
+    pc.onconnectionstatechange=()=>{if(mine!==pc)return;const s=pc.connectionState;if(s==='connected')say('Connected. Keep this page open.');else if(s==='failed'||s==='disconnected'||s==='closed'){say('The connection was lost.');go.textContent='Connect again';go.hidden=false}}
+    await pc.setLocalDescription(await pc.createOffer())
+    await new Promise(ok=>{if(pc.iceGatheringState==='complete')return ok();pc.onicegatheringstatechange=()=>pc.iceGatheringState==='complete'&&ok();setTimeout(ok,3000)})
+    say('Connecting')
+    const r=await fetch(location.pathname+'/offer',{method:'POST',body:pc.localDescription.sdp})
+    if(!r.ok)throw Error('The computer did not answer. Check that the camera is open in Ovisha Snip.')
+    await pc.setRemoteDescription({type:'answer',sdp:await r.text()})
+    turn.hidden=false
+    try{lock=await navigator.wakeLock.request('screen')}catch{}
+  }catch(e){say(e.name==='NotAllowedError'?'Allow the camera for this page, then try again.':e.name==='NotFoundError'?'This phone has no camera that can be used.':e instanceof TypeError?'The computer could not be reached. Use the same Wi-Fi on both.':e.message);go.textContent='Try again';go.hidden=false}
+  busy=false
+}
+go.onclick=start
+turn.onclick=async()=>{if(busy)return;busy=true;front=!front;try{const n=await camera();await pc.getSenders().find(s=>s.track===null||s.track.kind==='video').replaceTrack(n);tell()}catch{front=!front;say('The other camera could not be opened.');try{const n=await camera();await pc.getSenders()[0].replaceTrack(n)}catch{}}busy=false}
+document.addEventListener('visibilitychange',async()=>{if(!document.hidden&&pc&&pc.connectionState==='connected')try{lock=await navigator.wakeLock.request('screen')}catch{}})
+</script></body></html>
