@@ -461,10 +461,12 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
     let monitors = app.available_monitors().map_err(s)?;
     let here = cursor_monitor(app).map(|m| *m.position());
     let mut shots = vec![];
+    let took = Instant::now();
     for m in &monitors {
         let (p, z) = (m.position(), m.size());
         shots.push((p.x, p.y, Arc::new(platform::capture(p.x, p.y, z.width, z.height)?)));
     }
+    timing::note("freezing the screens", took.elapsed(), &format!("{} screens", shots.len()));
     if shots.is_empty() {
         return Err("No screen was found".into());
     }

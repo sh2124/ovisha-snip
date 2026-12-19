@@ -281,3 +281,30 @@ mod tests {
         assert_eq!(length(&[p(0, 2000, 1.0), p(2000, 6000, 2.0)]), 4 * SECOND);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod render_tests {
+    use super::*;
+
+    /// A whole edit of a real file: two parts, one faster and one with a blurred box. Prints how long it took.
+    #[test]
+    fn renders_a_real_edit() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("in.mp4");
+        let made = std::process::Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=6", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-pix_fmt", "yuv420p", "-shortest"]).arg(&src).status();
+        if !made.is_ok_and(|s| s.success()) {
+            return println!("no ffmpeg here");
+        }
+        let out = d.path().join("out.mp4");
+        let parts = [Part { id: 1, from: 0, to: 3000, speed: 1.0, blur: vec![[0.1, 0.1, 0.3, 0.3]] }, Part { id: 1, from: 3000, to: 6000, speed: 2.0, blur: vec![] }];
+        let shares = std::sync::Mutex::new(vec![]);
+        let t = std::time::Instant::now();
+        render(&parts, |_| Ok(Source { path: src.clone(), w: 1280, h: 720 }), &out, (1280, 720), 30, &AtomicBool::new(false), |s| shares.lock().unwrap().push(s)).unwrap();
+        println!("6 s of 720p edited to 4.5 s in {:?}", t.elapsed());
+        let shares = shares.into_inner().unwrap();
+        assert!(shares.windows(2).all(|w| w[0] <= w[1]) && *shares.last().unwrap() > 0.95);
+        let probe = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(&out).output().unwrap();
+        let secs: f64 = String::from_utf8_lossy(&probe.stdout).trim().parse().unwrap();
+        assert!((secs - 4.5).abs() < 0.3, "{secs}");
+    }
+}
