@@ -44,6 +44,12 @@ pub struct Grabber {
     src: (i32, i32),
     out: (i32, i32),
     clicked: Option<Instant>,
+    /// The quick way through the graphics card, when Windows allows it
+    dup: Option<super::windows_dup::Dup>,
+    /// When the quick way last failed, so that it is not tried on every frame
+    failed: Option<Instant>,
+    /// Frames copied the quick way and the slow way
+    pub counts: (u64, u64),
 }
 
 impl Grabber {
@@ -60,16 +66,20 @@ impl Grabber {
             let bmp = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut px, None, 0).map_err(why("Windows could not prepare the recording"))?;
             let old = SelectObject(mem, bmp.into());
             SetStretchBltMode(mem, HALFTONE);
-            Ok(Self { screen, mem, bmp, old, px: px as *mut u8, src: (src.0 as i32, src.1 as i32), out: (out.0 as i32, out.1 as i32), clicked: None })
+            Ok(Self { screen, mem, bmp, old, px: px as *mut u8, src: (src.0 as i32, src.1 as i32), out: (out.0 as i32, out.1 as i32), clicked: None, dup: None, failed: None, counts: (0, 0) })
         }
     }
 
     /// Blue, green, red, unused for each pixel.
     pub fn grab(&mut self, x: i32, y: i32, pointer: bool, clicks: bool) -> &[u8] {
         unsafe {
-            if self.src == self.out {
+            if self.quick(x, y) {
+                self.counts.0 += 1;
+            } else if self.src == self.out {
+                self.counts.1 += 1;
                 let _ = BitBlt(self.mem, 0, 0, self.out.0, self.out.1, Some(self.screen), x, y, SRCCOPY | CAPTUREBLT);
             } else {
+                self.counts.1 += 1;
                 let _ = StretchBlt(self.mem, 0, 0, self.out.0, self.out.1, Some(self.screen), x, y, self.src.0, self.src.1, SRCCOPY | CAPTUREBLT);
             }
             let mut p = POINT::default();
@@ -103,6 +113,41 @@ impl Grabber {
             let _ = GdiFlush();
             std::slice::from_raw_parts(self.px, (self.out.0 * self.out.1 * 4) as usize)
         }
+    }
+}
+
+impl Grabber {
+    /// Copies through the graphics card into the picture. False when the slow way has to do it.
+    fn quick(&mut self, x: i32, y: i32) -> bool {
+        if self.src != self.out || std::env::var_os("SNIP_GDI").is_some() {
+            return false;
+        }
+        let (w, h) = (self.out.0 as u32, self.out.1 as u32);
+        // A window that moved to another screen needs a copy of that screen.
+        if self.dup.as_ref().is_some_and(|d| !d.fits(x, y)) {
+            self.dup = None;
+        }
+        if self.dup.is_none() && self.failed.is_none_or(|t| t.elapsed().as_secs() >= 2) {
+            match super::windows_dup::Dup::new(x, y, w, h) {
+                Ok(d) => self.dup = Some(d),
+                Err(e) => {
+                    crate::timing::note("screen copy", std::time::Duration::ZERO, &format!("slow way: {e}"));
+                    self.failed = Some(Instant::now());
+                }
+            }
+        }
+        let Some(d) = self.dup.as_mut() else { return false };
+        unsafe {
+            let _ = GdiFlush();
+            let out = std::slice::from_raw_parts_mut(self.px, (w * h * 4) as usize);
+            if let Err(e) = d.grab(x, y, out) {
+                crate::timing::note("screen copy", std::time::Duration::ZERO, &e);
+                self.dup = None;
+                self.failed = Some(Instant::now());
+                return false;
+            }
+        }
+        true
     }
 }
 

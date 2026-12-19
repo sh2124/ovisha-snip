@@ -1,0 +1,141 @@
+//! Copies the screen through the graphics card (DXGI desktop duplication).
+//! Much quicker than GDI, it does not make the pointer flicker, and windows that ask to be left out
+//! of captures (the recording controls) are left out.
+use windows::core::Interface;
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
+
+type R<T> = Result<T, String>;
+fn why(what: &'static str) -> impl Fn(windows::core::Error) -> String {
+    move |e| format!("{what} ({:#010x})", e.code().0)
+}
+
+pub struct Dup {
+    ctx: ID3D11DeviceContext,
+    dup: IDXGIOutputDuplication,
+    /// The last picture of the whole screen, kept on the card
+    last: ID3D11Texture2D,
+    /// The part that is read, in memory the processor can see
+    stage: ID3D11Texture2D,
+    /// Corner of the screen on the desktop, and its size
+    screen: (i32, i32, i32, i32),
+    size: (u32, u32),
+    ready: bool,
+    held: bool,
+}
+
+/// The screen that holds the whole area, if one does.
+fn output_for(x: i32, y: i32, w: u32, h: u32) -> Option<(IDXGIAdapter1, IDXGIOutput, (i32, i32, i32, i32))> {
+    unsafe {
+        let f: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        for i in 0.. {
+            let Ok(a) = f.EnumAdapters1(i) else { break };
+            for j in 0.. {
+                let Ok(o) = a.EnumOutputs(j) else { break };
+                let Ok(d) = o.GetDesc() else { continue };
+                let r = d.DesktopCoordinates;
+                let turned = d.Rotation != DXGI_MODE_ROTATION_IDENTITY && d.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED;
+                if d.AttachedToDesktop.as_bool() && !turned && x >= r.left && y >= r.top && x + w as i32 <= r.right && y + h as i32 <= r.bottom {
+                    return Some((a, o, (r.left, r.top, r.right - r.left, r.bottom - r.top)));
+                }
+            }
+        }
+        None
+    }
+}
+
+impl Dup {
+    /// Fails when the area is not on one screen, or when Windows does not allow it (some remote sessions).
+    pub fn new(x: i32, y: i32, w: u32, h: u32) -> R<Self> {
+        let (adapter, output, screen) = output_for(x, y, w, h).ok_or("The area is not on one screen")?;
+        unsafe {
+            let (mut device, mut ctx) = (None, None);
+            D3D11CreateDevice(&adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut ctx)).map_err(why("No graphics device"))?;
+            let (device, ctx): (ID3D11Device, ID3D11DeviceContext) = (device.ok_or("No graphics device")?, ctx.ok_or("No graphics device")?);
+            let dup = output.cast::<IDXGIOutput1>().map_err(why("Old Windows"))?.DuplicateOutput(&device).map_err(why("Windows did not share the screen"))?;
+            let tex = |w: u32, h: u32, stage: bool| -> R<ID3D11Texture2D> {
+                let d = D3D11_TEXTURE2D_DESC {
+                    Width: w,
+                    Height: h,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: if stage { D3D11_USAGE_STAGING } else { D3D11_USAGE_DEFAULT },
+                    BindFlags: 0,
+                    CPUAccessFlags: if stage { D3D11_CPU_ACCESS_READ.0 as u32 } else { 0 },
+                    MiscFlags: 0,
+                };
+                let mut t = None;
+                device.CreateTexture2D(&d, None, Some(&mut t)).map_err(why("No graphics memory"))?;
+                t.ok_or_else(|| "No graphics memory".into())
+            };
+            let last = tex(screen.2 as u32, screen.3 as u32, false)?;
+            let stage = tex(w, h, true)?;
+            Ok(Self { ctx, dup, last, stage, screen, size: (w, h), ready: false, held: false })
+        }
+    }
+
+    /// Whether the area at x, y still fits on this screen.
+    pub fn fits(&self, x: i32, y: i32) -> bool {
+        let s = self.screen;
+        x >= s.0 && y >= s.1 && x + self.size.0 as i32 <= s.0 + s.2 && y + self.size.1 as i32 <= s.1 + s.3
+    }
+
+    /// Writes blue, green, red, unused for each pixel of the area into `out`.
+    /// An error means the copy has to be made again (the screen changed, or the desktop switched).
+    pub fn grab(&mut self, x: i32, y: i32, out: &mut [u8]) -> R<()> {
+        unsafe {
+            if self.held {
+                let _ = self.dup.ReleaseFrame();
+                self.held = false;
+            }
+            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+            let mut res = None;
+            // Waits only for the very first picture. After that, no news means the screen did not change.
+            match self.dup.AcquireNextFrame(if self.ready { 0 } else { 500 }, &mut info, &mut res) {
+                Ok(()) => {
+                    self.held = true;
+                    if info.LastPresentTime != 0 || !self.ready {
+                        if let Some(t) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
+                            self.ctx.CopyResource(&self.last, &t);
+                            self.ready = true;
+                        }
+                    }
+                }
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
+                Err(e) => return Err(why("The screen changed")(e)),
+            }
+            if !self.ready {
+                return Err("No picture from the screen yet".into());
+            }
+            let (w, h) = self.size;
+            let (l, t) = ((x - self.screen.0) as u32, (y - self.screen.1) as u32);
+            let b = D3D11_BOX { left: l, top: t, front: 0, right: l + w, bottom: t + h, back: 1 };
+            self.ctx.CopySubresourceRegion(&self.stage, 0, 0, 0, 0, &self.last, 0, Some(&b));
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            self.ctx.Map(&self.stage, 0, D3D11_MAP_READ, 0, Some(&mut m)).map_err(why("Could not read the screen"))?;
+            let row = w as usize * 4;
+            let src = std::slice::from_raw_parts(m.pData as *const u8, m.RowPitch as usize * (h as usize - 1) + row);
+            for (i, o) in out.chunks_exact_mut(row).take(h as usize).enumerate() {
+                let s = i * m.RowPitch as usize;
+                o.copy_from_slice(&src[s..s + row]);
+            }
+            self.ctx.Unmap(&self.stage, 0);
+            Ok(())
+        }
+    }
+}
+
+impl Drop for Dup {
+    fn drop(&mut self) {
+        if self.held {
+            unsafe {
+                let _ = self.dup.ReleaseFrame();
+            }
+        }
+    }
+}

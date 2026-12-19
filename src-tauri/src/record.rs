@@ -52,10 +52,24 @@ pub fn size(w: u32, h: u32) -> (u32, u32) {
     (even(w), even(h))
 }
 
-/// To the colours that video uses (BT.709, NV12).
+/// To the colours that video uses (BT.709, NV12). Large pictures are split over the processor's cores.
 pub fn to_nv12(bgra: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     out.resize(w * h * 3 / 2, 0);
     let (luma, chroma) = out.split_at_mut(w * h);
+    let parts = if w * h >= 1 << 20 { std::thread::available_parallelism().map_or(1, |n| n.get().min(8)) } else { 1 };
+    // Bands of an even number of rows, so that each band has whole rows of colour.
+    let band = (h / 2).div_ceil(parts) * 2;
+    if parts == 1 || band == 0 {
+        return nv12_band(bgra, w, luma, chroma);
+    }
+    std::thread::scope(|s| {
+        for ((src, y), c) in bgra.chunks(band * w * 4).zip(luma.chunks_mut(band * w)).zip(chroma.chunks_mut(band / 2 * w)) {
+            s.spawn(move || nv12_band(src, w, y, c));
+        }
+    });
+}
+
+fn nv12_band(bgra: &[u8], w: usize, luma: &mut [u8], chroma: &mut [u8]) {
     for (row, y) in bgra.chunks_exact(w * 4).zip(luma.chunks_exact_mut(w)) {
         for (p, o) in row.chunks_exact(4).zip(y) {
             *o = ((16 * p[0] as u32 + 157 * p[1] as u32 + 47 * p[2] as u32 + 4224) >> 8) as u8;
@@ -69,6 +83,25 @@ pub fn to_nv12(bgra: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
             o[0] = ((112 * b - 86 * g - 26 * r + (128 << 10) + 512) >> 10) as u8;
             o[1] = ((-10 * b - 102 * g + 112 * r + (128 << 10) + 512) >> 10) as u8;
         }
+    }
+}
+
+/// Time spent in each part of a recording, to find what is slow.
+#[derive(Default)]
+struct Spent {
+    grab: Duration,
+    zoom: Duration,
+    convert: Duration,
+    encode: Duration,
+    frames: u64,
+    /// Frames that came later than their time, so the one before was shown longer
+    late: u64,
+}
+
+impl Spent {
+    fn report(&self, total: Duration, w: u32, h: u32) -> String {
+        let avg = |d: Duration| format!("{:.1} ms", d.as_secs_f64() * 1000.0 / self.frames.max(1) as f64);
+        format!("{w}x{h}, {} frames, {} late; per frame: copy {}, zoom {}, colours {}, encoder {}; {:.1} s", self.frames, self.late, avg(self.grab), avg(self.zoom), avg(self.convert), avg(self.encode), total.as_secs_f64())
     }
 }
 
@@ -96,6 +129,7 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
     let (mut x, mut y) = (t.x, t.y);
     let mut samples = 0i64;
     let mut paused = Duration::ZERO;
+    let mut spent = Spent::default();
     sound.clear();
     let start = Instant::now();
     loop {
@@ -125,10 +159,16 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
             }
         }
         let n = n.max(last.map_or(0, |l| l + 1));
+        if last.is_some_and(|l| n > l + 1) {
+            spent.late += 1;
+        }
+        let took = Instant::now();
         // Asked before the grab, which also looks at the button.
         let mouse = if o.zoom { platform::mouse() } else { None };
         let px = grab.grab(x, y, o.pointer, o.clicks);
         let mut px = px;
+        spent.grab += took.elapsed();
+        let took = Instant::now();
         if o.zoom {
             let part = |v: i32, from: i32, size: u32| (v - from) as f32 / size as f32;
             let down = mouse.filter(|m| m.2).map(|m| (part(m.0, x, t.w), part(m.1, y, t.h))).filter(|p| (0.0..1.0).contains(&p.0) && (0.0..1.0).contains(&p.1));
@@ -156,7 +196,10 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
                 px = &large;
             }
         }
+        spent.zoom += took.elapsed();
+        let took = Instant::now();
         to_nv12(px, w as usize, h as usize, &mut nv12);
+        spent.convert += took.elapsed();
         if first.is_none() {
             first = Some(to_image(px, w, h));
         }
@@ -164,7 +207,10 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         if c.grab.swap(false, SeqCst) {
             frame(to_image(px, w, h), ms);
         }
+        let took = Instant::now();
         enc.video(&nv12, n * SECOND / FPS as i64, SECOND / FPS as i64)?;
+        spent.encode += took.elapsed();
+        spent.frames += 1;
         last = Some(n);
         c.millis.store(ms, SeqCst);
         if with_sound {
@@ -177,7 +223,10 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
             break;
         }
     }
+    let took = Instant::now();
     enc.finish()?;
+    crate::timing::note("recording", start.elapsed(), &spent.report(start.elapsed(), w, h));
+    crate::timing::note("finishing the file", took.elapsed(), "");
     Ok(Done { first: first.ok_or("Nothing was recorded")?, millis: (last.unwrap_or(0) as u64 + 1) * 1000 / FPS as u64, w, h })
 }
 
@@ -204,6 +253,19 @@ mod tests {
         near(one([0, 0, 0, 0], &mut o), [16, 128, 128]);
         near(one([0, 0, 255, 0], &mut o), [63, 102, 240]);
         near(one([255, 0, 0, 0], &mut o), [32, 240, 118]);
+    }
+
+    #[test]
+    fn colours_split_over_cores_match() {
+        let (w, h) = (1922, 1082);
+        let px: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
+        let (mut one, mut many) = (vec![0; w * h * 3 / 2], vec![]);
+        let (y, c) = one.split_at_mut(w * h);
+        nv12_band(&px, w, y, c);
+        let t = Instant::now();
+        to_nv12(&px, w, h, &mut many);
+        println!("colours for {w}x{h}: {:?}", t.elapsed());
+        assert!(one == many);
     }
 
     /// Records the real screen for a moment, trims it, and checks the files.

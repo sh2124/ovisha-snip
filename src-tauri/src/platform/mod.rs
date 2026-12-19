@@ -14,6 +14,8 @@ mod windows;
 #[cfg(windows)]
 pub use self::windows::*;
 #[cfg(windows)]
+mod windows_dup;
+#[cfg(windows)]
 mod windows_video;
 #[cfg(windows)]
 pub use windows_video::{to_front, trim, window_at, Grabber, Reader, Sample};
