@@ -139,7 +139,7 @@ Set up once: in the repository settings, under Secrets and variables, Actions, a
 
 For every new version, commit your work and run:
 
-    npm run release 0.7.1
+    npm run release 0.9.1
 
 GitHub builds, signs and publishes it.
 
