@@ -6,6 +6,29 @@ Take screenshots, record your screen, draw on pictures, build step-by-step guide
 
 ## Download
 
+<table>
+  <tr>
+    <td align="center" width="200">
+      <a href="https://github.com/sh2124/ovisha-snip/releases/latest"><img src="docs/platforms/windows.svg" width="56" height="56" alt="Windows logo"></a><br>
+      <b>Windows 10 and 11</b><br>
+      ✅ Available now<br>
+      <a href="https://github.com/sh2124/ovisha-snip/releases/latest"><b>Download for Windows</b></a>
+    </td>
+    <td align="center" width="200">
+      <img src="docs/platforms/linux.svg" width="56" height="56" alt="Linux logo"><br>
+      <b>Linux</b><br>
+      ⏳ Coming soon
+    </td>
+    <td align="center" width="200">
+      <img src="docs/platforms/mac.svg" width="56" height="56" alt="Apple logo"><br>
+      <b>Mac</b><br>
+      ⏳ Coming soon
+    </td>
+  </tr>
+</table>
+
+**On Windows:**
+
 1. Open the [newest release](https://github.com/sh2124/ovisha-snip/releases/latest) and download the file that ends in `setup.exe`.
 2. Open it and choose Install. Windows may show a warning because the app is not signed with a paid certificate yet: choose More info, then Run anyway.
 
