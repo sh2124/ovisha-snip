@@ -8,15 +8,17 @@ pub use linux::*;
 #[cfg(target_os = "linux")]
 mod linux_video;
 #[cfg(target_os = "linux")]
-pub use linux_video::{to_front, trim, window_at, FfEncoder as Encoder, Grabber};
+pub use linux_video::{to_front, trim, window_at, FfEncoder as Encoder, Grabber, Reader, Sample};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use self::windows::*;
 #[cfg(windows)]
+mod windows_dup;
+#[cfg(windows)]
 mod windows_video;
 #[cfg(windows)]
-pub use windows_video::{to_front, trim, window_at, Grabber};
+pub use windows_video::{to_front, trim, window_at, Grabber, Reader, Sample};
 #[cfg(all(windows, not(debug_assertions)))]
 pub use windows_video::MfEncoder as Encoder;
 /// Test builds can run under Wine, which cannot write MP4 files itself. `SNIP_FFMPEG` then names a program that can.

@@ -60,6 +60,10 @@ pub struct Settings {
     pub cam: String,
     /// 0 small, 1 medium, 2 large
     pub cam_size: u8,
+    /// Seconds to count down before a recording starts
+    pub rec_wait: u8,
+    /// Shows a teleprompter while recording. It is never in the video.
+    pub rec_script: bool,
     /// Looks for text in new pictures, so that search finds it
     pub read_pictures: bool,
 }
@@ -92,6 +96,8 @@ impl Default for Settings {
             rec_cam: false,
             cam: String::new(),
             cam_size: 1,
+            rec_wait: 3,
+            rec_script: false,
             read_pictures: true,
         }
     }
@@ -114,7 +120,41 @@ pub struct Item {
     pub rev: i64,
     /// Text that was read in a picture
     pub found: Option<String>,
+    /// 0 when it is in no folder
+    pub folder: i64,
+    pub tags: Vec<String>,
 }
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Folder {
+    pub id: i64,
+    pub name: String,
+}
+
+/// Tags are kept one per line. 0.8 may also have written them with commas, or as a JSON list.
+pub fn read_tags(t: &str) -> Vec<String> {
+    let t = t.trim();
+    let list: Vec<String> = if t.starts_with('[') {
+        serde_json::from_str(t).unwrap_or_default()
+    } else if t.contains('\n') {
+        t.lines().map(String::from).collect()
+    } else {
+        t.split(',').map(String::from).collect()
+    };
+    let mut out: Vec<String> = Vec::new();
+    for x in list.into_iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&x)) {
+            out.push(x);
+        }
+    }
+    out
+}
+fn write_tags(t: &[String]) -> String {
+    t.join("\n")
+}
+
+/// Things in a live folder or with a tag are never removed by the item limit or by Clear.
+const KEPT: &str = "(tags<>'' OR folder IN (SELECT id FROM folders WHERE deleted=0))";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Step {
@@ -130,12 +170,15 @@ pub struct Guide {
     pub intro: String,
     pub steps: Vec<Step>,
     pub changed: i64,
+    pub folder: i64,
+    pub tags: Vec<String>,
 }
 
 impl Guide {
     fn row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
         let steps: String = r.get(3)?;
-        Ok(Self { id: r.get(0)?, title: r.get(1)?, intro: r.get(2)?, steps: serde_json::from_str(&steps).unwrap_or_default(), changed: r.get(4)? })
+        let tags: String = r.get(6)?;
+        Ok(Self { id: r.get(0)?, title: r.get(1)?, intro: r.get(2)?, steps: serde_json::from_str(&steps).unwrap_or_default(), changed: r.get(4)?, folder: r.get(5)?, tags: read_tags(&tags) })
     }
 }
 
@@ -161,13 +204,20 @@ impl Store {
                created INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, shapes TEXT, marked INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0);
              CREATE INDEX IF NOT EXISTS items_created ON items(deleted, created);
              CREATE TABLE IF NOT EXISTS guides(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, intro TEXT NOT NULL DEFAULT '', steps TEXT NOT NULL DEFAULT '[]', changed INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
-             CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);",
         )
         .map_err(s)?;
         // Added in version 0.3
         let _ = db.execute("ALTER TABLE items ADD COLUMN ms INTEGER NOT NULL DEFAULT 0", []);
         // Added in version 0.7. NULL means that nobody looked yet.
         let _ = db.execute("ALTER TABLE items ADD COLUMN found TEXT", []);
+        // Added in version 0.8
+        for t in ["items", "guides"] {
+            let _ = db.execute(&format!("ALTER TABLE {t} ADD COLUMN folder INTEGER NOT NULL DEFAULT 0"), []);
+            let _ = db.execute(&format!("ALTER TABLE {t} ADD COLUMN tags TEXT NOT NULL DEFAULT ''"), []);
+        }
+        db.execute("DELETE FROM folders WHERE deleted=1", []).map_err(s)?;
         let st = Self { db, dir: pics };
         st.drop_where("deleted>0")?; // also recordings that were never finished
         st.tidy_guides()?;
@@ -202,21 +252,32 @@ impl Store {
     }
 
     pub fn list(&self) -> R<Vec<Item>> {
-        let mut q = self.db.prepare("SELECT id,kind,text,w,h,created,pinned,marked,rev,ms,found FROM items WHERE deleted=0 AND kind<>'step' ORDER BY created DESC, id DESC").map_err(s)?;
+        let mut q = self.db.prepare("SELECT id,kind,text,w,h,created,pinned,marked,rev,ms,found,folder,tags FROM items WHERE deleted=0 AND kind<>'step' ORDER BY created DESC, id DESC").map_err(s)?;
         let rows = q.query_map([], Self::row).map_err(s)?;
         rows.collect::<Result<_, _>>().map_err(s)
     }
 
     pub fn get(&self, id: i64) -> R<Item> {
-        self.db.query_row("SELECT id,kind,text,w,h,created,pinned,marked,rev,ms,found FROM items WHERE id=?1", [id], Self::row).map_err(|_| "That item is no longer in the history".into())
+        self.db.query_row("SELECT id,kind,text,w,h,created,pinned,marked,rev,ms,found,folder,tags FROM items WHERE id=?1", [id], Self::row).map_err(|_| "That item is no longer in the history".into())
     }
 
     fn row(r: &rusqlite::Row) -> rusqlite::Result<Item> {
-        Ok(Item { id: r.get(0)?, kind: r.get(1)?, text: r.get(2)?, w: r.get(3)?, h: r.get(4)?, created: r.get(5)?, pinned: r.get(6)?, marked: r.get(7)?, rev: r.get(8)?, ms: r.get(9)?, found: r.get(10)? })
+        Ok(Item { id: r.get(0)?, kind: r.get(1)?, text: r.get(2)?, w: r.get(3)?, h: r.get(4)?, created: r.get(5)?, pinned: r.get(6)?, marked: r.get(7)?, rev: r.get(8)?, ms: r.get(9)?, found: r.get(10)?, folder: r.get(11)?, tags: read_tags(&r.get::<_, String>(12)?) })
     }
 
+    /// Never gives the same time twice, so the newest item is always first, even within one millisecond.
     fn now() -> i64 {
-        chrono::Utc::now().timestamp_millis()
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static LAST: AtomicI64 = AtomicI64::new(0);
+        let t = chrono::Utc::now().timestamp_millis();
+        let mut last = LAST.load(Ordering::Relaxed);
+        loop {
+            let next = t.max(last + 1);
+            match LAST.compare_exchange_weak(last, next, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return next,
+                Err(v) => last = v,
+            }
+        }
     }
 
     /// Copying the same text twice moves it to the top instead of adding it again.
@@ -273,13 +334,13 @@ impl Store {
     }
 
     pub fn guides(&self) -> R<Vec<Guide>> {
-        let mut q = self.db.prepare("SELECT id,title,intro,steps,changed FROM guides WHERE deleted=0 ORDER BY changed DESC").map_err(s)?;
+        let mut q = self.db.prepare("SELECT id,title,intro,steps,changed,folder,tags FROM guides WHERE deleted=0 ORDER BY changed DESC").map_err(s)?;
         let rows = q.query_map([], Guide::row).map_err(s)?;
         rows.collect::<Result<_, _>>().map_err(s)
     }
 
     pub fn guide(&self, id: i64) -> R<Guide> {
-        self.db.query_row("SELECT id,title,intro,steps,changed FROM guides WHERE id=?1 AND deleted=0", [id], Guide::row).map_err(|_| "That guide was removed".into())
+        self.db.query_row("SELECT id,title,intro,steps,changed,folder,tags FROM guides WHERE id=?1 AND deleted=0", [id], Guide::row).map_err(|_| "That guide was removed".into())
     }
 
     pub fn add_guide(&self) -> R<i64> {
@@ -360,7 +421,7 @@ impl Store {
 
     pub fn clear(&self) -> R<usize> {
         self.purge()?;
-        self.db.execute("UPDATE items SET deleted=1 WHERE pinned=0 AND deleted=0 AND kind<>'step'", []).map_err(s)
+        self.db.execute(&format!("UPDATE items SET deleted=1 WHERE pinned=0 AND deleted=0 AND kind<>'step' AND NOT {KEPT}"), []).map_err(s)
     }
 
     pub fn undo(&self) -> R<()> {
@@ -372,7 +433,70 @@ impl Store {
     }
 
     fn prune(&self, limit: u32) -> R<()> {
-        self.drop_where(&format!("deleted=0 AND pinned=0 AND kind<>'step' AND id NOT IN (SELECT id FROM items WHERE deleted=0 AND pinned=0 AND kind<>'step' ORDER BY created DESC, id DESC LIMIT {limit})"))
+        self.drop_where(&format!("deleted=0 AND pinned=0 AND kind<>'step' AND NOT {KEPT} AND id NOT IN (SELECT id FROM items WHERE deleted=0 AND pinned=0 AND kind<>'step' AND NOT {KEPT} ORDER BY created DESC, id DESC LIMIT {limit})"))
+    }
+
+    pub fn folders(&self) -> R<Vec<Folder>> {
+        let mut q = self.db.prepare("SELECT id,name FROM folders WHERE deleted=0 ORDER BY name COLLATE NOCASE").map_err(s)?;
+        let rows = q.query_map([], |r| Ok(Folder { id: r.get(0)?, name: r.get(1)? })).map_err(s)?;
+        rows.collect::<Result<_, _>>().map_err(s)
+    }
+
+    /// `add`, `rename`, `remove` or `restore` a folder. Removing keeps its items: they go back to the history.
+    pub fn folder(&self, what: &str, id: i64, name: &str) -> R<i64> {
+        let name = name.trim();
+        if matches!(what, "add" | "rename") {
+            if name.is_empty() {
+                return Err("Type a name for the folder".into());
+            }
+            let same: Option<i64> = self.db.query_row("SELECT id FROM folders WHERE deleted=0 AND name=?1 COLLATE NOCASE AND id<>?2", params![name, id], |r| r.get(0)).optional().map_err(s)?;
+            if same.is_some() {
+                return Err("Another folder has this name".into());
+            }
+        }
+        match what {
+            "add" => {
+                self.db.execute("DELETE FROM folders WHERE deleted=1", []).map_err(s)?;
+                self.db.execute("INSERT INTO folders(name) VALUES(?1)", [name]).map_err(s)?;
+                Ok(self.db.last_insert_rowid())
+            }
+            "rename" => self.db.execute("UPDATE folders SET name=?2 WHERE id=?1", params![id, name]).map(|_| id).map_err(s),
+            "remove" | "restore" => self.db.execute("UPDATE folders SET deleted=?2 WHERE id=?1", params![id, what == "remove"]).map(|_| id).map_err(s),
+            _ => Err(format!("Unknown folder action {what}")),
+        }
+    }
+
+    /// Puts items and guides in a folder (0 takes them out), or adds or removes a tag.
+    pub fn sort(&self, items: &[i64], guides: &[i64], folder: Option<i64>, tag: Option<&str>, on: bool) -> R<()> {
+        let tx = self.db.unchecked_transaction().map_err(s)?;
+        for (table, ids) in [("items", items), ("guides", guides)] {
+            for &id in ids {
+                if let Some(f) = folder {
+                    tx.execute(&format!("UPDATE {table} SET folder=?2 WHERE id=?1"), params![id, f]).map_err(s)?;
+                }
+                if let Some(t) = tag.map(str::trim).filter(|t| !t.is_empty()) {
+                    let old: String = tx.query_row(&format!("SELECT tags FROM {table} WHERE id=?1"), [id], |r| r.get(0)).map_err(s)?;
+                    let mut list: Vec<String> = read_tags(&old).into_iter().filter(|x| !x.eq_ignore_ascii_case(t)).collect();
+                    if on {
+                        list.push(t.to_string());
+                    }
+                    tx.execute(&format!("UPDATE {table} SET tags=?2 WHERE id=?1"), params![id, write_tags(&list)]).map_err(s)?;
+                }
+            }
+        }
+        tx.commit().map_err(s)
+    }
+
+    /// A new item made from another one, such as an edited video, goes in the same folder with the same tags.
+    pub fn same_place(&self, from: i64, to: i64) -> R<()> {
+        self.db.execute("UPDATE items SET folder=(SELECT folder FROM items WHERE id=?1), tags=(SELECT tags FROM items WHERE id=?1) WHERE id=?2", [from, to]).map(|_| ()).map_err(s)
+    }
+
+    pub fn edit_text(&self, id: i64, text: &str) -> R<()> {
+        if text.trim().is_empty() {
+            return Err("Type some text, or remove the item".into());
+        }
+        self.db.execute("UPDATE items SET text=?2, rev=rev+1 WHERE id=?1 AND kind='text'", params![id, text]).map(|_| ()).map_err(s)
     }
 
     fn drop_where(&self, cond: &str) -> R<()> {

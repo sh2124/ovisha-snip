@@ -29,7 +29,8 @@ export function Ink() {
   const load = useCallback(async () => {
     const r = await call<{ draw: 'pen' | 'arrow' | ''; ink: string } | null>('rec_state')
     const tool = r?.draw ?? ''
-    if (!tool) lines.current = []
+    // What is drawn stays when drawing ends, so it can be talked about. It goes with Clear or with the recording.
+    if (!r) lines.current = []
     setHow((h) => h.tool === tool && h.color === (r?.ink ?? '') ? h : { tool, color: r?.ink ?? '' })
     paint()
   }, [paint])
@@ -40,7 +41,7 @@ export function Ink() {
   const at = (e: PointerEvent): [number, number] => [e.clientX, e.clientY]
   const now = useRef<Line | null>(null)
   return (
-    <canvas ref={canvas} className="ink"
+    <canvas ref={canvas} className={how.tool ? 'ink' : 'ink off'} onContextMenu={(e) => { e.preventDefault(); run('rec_do', { what: 'nodraw' }) }}
       onPointerDown={(e) => { if (e.button || !how.tool) return; e.currentTarget.setPointerCapture(e.pointerId); now.current = { tool: how.tool, color: how.color, pts: [at(e)] }; lines.current.push(now.current); paint() }}
       onPointerMove={(e) => { const l = now.current; if (!l) return; if (l.tool === 'arrow') l.pts = [l.pts[0], at(e)]; else l.pts.push(at(e)); paint() }}
       onPointerUp={() => { now.current = null }} onPointerCancel={() => { now.current = null }} />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ACTIONS, FLOAT_ACTIONS, keyText } from './actions'
 import { call, run, useEvent, useUpdate, type Settings } from './api'
+import { Feedback } from './Feedback'
 import { Icon, type IconName } from './Icon'
 import { Switch } from './Switch'
 import { getBrand, NO_BRAND, readLogo, setBrand, type Brand } from './brand'
@@ -8,9 +9,9 @@ import { cameras } from './Cam'
 import { BUILT_IN, LANGUAGES } from './languages'
 
 type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
-type Tab = 'general' | 'record' | 'keys' | 'float' | 'guides' | 'privacy'
-const TABS: [Tab, string, IconName][] = [['general', 'General', 'set'], ['record', 'Recording', 'record'], ['keys', 'Shortcuts', 'keys'], ['float', 'Floating button', 'float'], ['guides', 'Guides', 'guide'], ['privacy', 'Privacy', 'shield']]
-const INSIDE: [string, string][] = [['1 to 7', 'Change mode while capturing'], ['Esc', 'Cancel a capture or close the clipboard'], ['↑ ↓ Enter', 'Choose an item in the clipboard and copy it'], ['Delete', 'Remove the chosen clipboard item or shape'], ['A, B, N, X', 'Arrow, box, note and blur in Mark up'], ['T', 'Read the text in Mark up'], ['G', 'Background in Mark up'], ['Ctrl + Z', 'Undo in Mark up']]
+type Tab = 'general' | 'record' | 'keys' | 'float' | 'guides' | 'privacy' | 'feedback'
+const TABS: [Tab, string, IconName][] = [['general', 'General', 'set'], ['record', 'Recording', 'record'], ['keys', 'Shortcuts', 'keys'], ['float', 'Floating button', 'float'], ['guides', 'Guides', 'guide'], ['privacy', 'Privacy', 'shield'], ['feedback', 'Feedback', 'idea']]
+const INSIDE: [string, string][] = [['1 to 8', 'Change mode while capturing'], ['Esc', 'Cancel a capture or close the clipboard'], ['↑ ↓ Enter', 'Choose an item in the clipboard and copy it'], ['Delete', 'Remove the chosen clipboard item or shape'], ['A, B, N, X', 'Arrow, box, note and blur in Mark up'], ['T', 'Read the text in Mark up'], ['G', 'Background in Mark up'], ['Ctrl + Z', 'Undo in Mark up']]
 const appName = (exe: string) => { const n = exe.replace(/\.exe$/i, ''); return n[0].toUpperCase() + n.slice(1) }
 
 type Press = Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'code'>
@@ -144,6 +145,11 @@ export function SettingsView({ active }: { active: boolean }) {
             {flag('recSystem', 'Computer sound')}
             {flag('recMic', 'Microphone')}
           </>, 'You can also change these on the bar before you start.')}
+          {group('Before it starts', <>
+            <div className="row"><div><b>Countdown</b></div>
+              <div className="seg">{[0, 3, 5, 10].map((n) => <button key={n} aria-pressed={set.recWait === n} onClick={() => save({ recWait: n })}>{n ? `${n} s` : 'Off'}</button>)}</div></div>
+            {flag('recScript', 'Teleprompter', 'Your text on the screen, to read aloud. It is not in the video.')}
+          </>)}
           {group('Mouse', <>
             {flag('recPointer', 'Show the pointer')}
             {flag('recClicks', 'Show a ring on clicks')}
@@ -207,6 +213,7 @@ export function SettingsView({ active }: { active: boolean }) {
           </>, 'Shown on guides you export as PDF, Word, PowerPoint or a web page.')}
         </>}
 
+        {tab === 'feedback' && <Feedback />}
         {tab === 'privacy' && <>
           {group('Never save from these apps', <div className="chips">
             {set.blocked.map((b) => <button key={b} aria-label={`Remove ${appName(b)}`} onClick={() => save({ blocked: set.blocked.filter((x) => x !== b) })}>{appName(b)}<Icon name="x" /></button>)}

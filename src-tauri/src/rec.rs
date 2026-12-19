@@ -15,24 +15,25 @@ pub struct Rec {
     /// Drawing on the screen: `pen`, `arrow` or nothing
     draw: &'static str,
     ink: String,
+    /// Seconds left before the recording starts
+    wait: u8,
 }
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
-/// The control bar, shadow included.
-const BAR: (f64, f64) = (344.0, 64.0);
+/// Size of the control island, as its page last measured it
+static ISLAND: Mutex<(f64, f64)> = Mutex::new((300.0, 44.0));
 /// The camera, for each size
 const CAM: [f64; 3] = [150.0, 210.0, 290.0];
 /// Large enough to scan the QR code in it
 const CAM_CODE: f64 = 330.0;
 const KEYS: (f64, f64) = (360.0, 72.0);
-/// Width of the line around the recorded area.
-const LINE: i32 = 3;
+const SCRIPT: (f64, f64) = (440.0, 250.0);
 
+/// The control island at the top of the screen. Windows leaves it out of every capture, so it is never in a video or a snip.
 pub fn windows(app: &AppHandle) -> tauri::Result<()> {
-    window(app, "rec", "Ovisha Snip recording").inner_size(BAR.0, BAR.1).min_inner_size(BAR.0, BAR.1).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
-    let w = window(app, "frame", "Ovisha Snip area").inner_size(100.0, 100.0).min_inner_size(10.0, 10.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
-    let _ = w;
+    let (w, h) = *ISLAND.lock().unwrap();
+    window(app, "rec", "Ovisha Snip recording").inner_size(w, h).min_inner_size(10.0, 10.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
     Ok(())
 }
 
@@ -42,33 +43,48 @@ fn extra(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     if let Some(w) = app.get_webview_window(label) {
         return Some(w);
     }
-    let title = format!("Ovisha Snip {}", match label { "cam" => "camera", "ink" => "drawing", _ => "keys" });
+    let title = format!("Ovisha Snip {}", match label { "cam" => "camera", "ink" => "drawing", "script" => "teleprompter", _ => "keys" });
+    if label == "script" {
+        // Typed into, so it can take the keyboard. Like the island, it is never in the video.
+        return window(app, label, &title).inner_size(SCRIPT.0, SCRIPT.1).min_inner_size(260.0, 140.0).decorations(false).resizable(true).skip_taskbar(true).always_on_top(true).shadow(true).focused(false).content_protected(true).build().ok();
+    }
     window(app, label, &title).inner_size(100.0, 100.0).min_inner_size(10.0, 10.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).build().ok()
 }
 
-fn place_frame(app: &AppHandle, x: i32, y: i32, t: &Target) {
-    if let Some(w) = app.get_webview_window("frame") {
-        platform::place(&w, x - LINE, y - LINE, t.w + 2 * LINE as u32, t.h + 2 * LINE as u32);
-        platform::hollow(&w, t.w as i32 + 2 * LINE, t.h as i32 + 2 * LINE, LINE);
-    }
-}
-
-/// Below the area, or above it, or inside at the bottom when there is no room outside.
-fn place_bar(app: &AppHandle, t: &Target) {
+/// At the top in the middle of the screen with the recording, like a notch.
+fn place_island(app: &AppHandle, t: &Target) {
     let Some(w) = app.get_webview_window("rec") else { return };
     let (mx, my) = (t.x + t.w as i32 / 2, t.y + t.h as i32 / 2);
     let Some(m) = app.monitor_from_point(mx as f64, my as f64).ok().flatten().or_else(|| app.primary_monitor().ok().flatten()) else { return };
     let (area, k) = (m.work_area(), m.scale_factor());
-    let (bw, bh) = ((BAR.0 * k) as i32, (BAR.1 * k) as i32);
-    let (top, bottom) = (area.position.y, area.position.y + area.size.height as i32);
-    let (below, above) = (t.y + t.h as i32 + LINE, t.y - bh - LINE);
-    let y = if below + bh <= bottom { below } else if above >= top { above } else { bottom - bh - (12.0 * k) as i32 };
-    let x = (mx - bw / 2).clamp(area.position.x, (area.position.x + area.size.width as i32 - bw).max(area.position.x));
-    for _ in 0..2 {
-        let _ = w.set_position(PhysicalPosition::new(x, y));
-        let _ = w.set_size(PhysicalSize::new(bw as u32, bh as u32));
-    }
+    let (lw, lh) = *ISLAND.lock().unwrap();
+    let (iw, ih) = ((lw * k).ceil() as i32, (lh * k).ceil() as i32);
+    let x = area.position.x + (area.size.width as i32 - iw) / 2;
+    let y = area.position.y + (8.0 * k) as i32;
+    platform::place(&w, x, y, iw as u32, ih as u32);
+    platform::round(&w, iw, ih, ih);
     let _ = w.show();
+    platform::place(&w, x, y, iw as u32, ih as u32);
+}
+
+/// The island page tells its size whenever what it shows changes.
+#[tauri::command(async)]
+pub fn island_size(app: AppHandle, w: f64, h: f64, a: State<App>) {
+    let w = w.clamp(60.0, 900.0);
+    let h = h.clamp(20.0, 200.0);
+    *ISLAND.lock().unwrap() = (w, h);
+    let t = a.rec.lock().unwrap().as_ref().map(|r| r.target.clone());
+    if let Some(t) = t {
+        place_island(&app, &t);
+    }
+}
+
+/// Keeps the island above the camera and the drawing sheet.
+fn raise_island(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("rec").filter(|w| w.is_visible().unwrap_or(false)) {
+        let _ = w.set_always_on_top(false);
+        let _ = w.set_always_on_top(true);
+    }
 }
 
 /// In the left bottom corner of the area, or around its middle when its size changes.
@@ -86,6 +102,8 @@ fn place_cam(app: &AppHandle, side: f64) {
     };
     let (x, y) = (x.clamp(t.x, (t.x + t.w as i32 - d).max(t.x)), y.clamp(t.y, (t.y + t.h as i32 - d).max(t.y)));
     platform::place(&w, x, y, d as u32, d as u32);
+    // Round, so that the corners around the circle never catch a click.
+    platform::round(&w, d, d, d);
 }
 
 fn show_cam(app: &AppHandle, on: bool) {
@@ -97,11 +115,34 @@ fn show_cam(app: &AppHandle, on: bool) {
             let _ = w.show();
         }
         place_cam(app, CAM[size]);
+        raise_island(app);
     } else {
         hide(app, "cam");
         crate::phone::close(app);
     }
     let _ = app.emit_to("cam", "cam", on);
+}
+
+/// Under the island, unless the person has moved it.
+fn show_script(app: &AppHandle, on: bool) {
+    if !on {
+        hide(app, "script");
+        return;
+    }
+    let placed = app.get_webview_window("script").is_some();
+    let Some(w) = extra(app, "script") else { return };
+    if !placed {
+        let t = app.state::<App>().rec.lock().unwrap().as_ref().map(|r| r.target.clone());
+        if let Some(m) = t.and_then(|t| app.monitor_from_point((t.x + t.w as i32 / 2) as f64, (t.y + t.h as i32 / 2) as f64).ok().flatten()) {
+            let (area, k) = (m.work_area(), m.scale_factor());
+            let (sw, sh) = ((SCRIPT.0 * k) as i32, (SCRIPT.1 * k) as i32);
+            let ih = (ISLAND.lock().unwrap().1 * k) as i32;
+            let _ = w.set_size(PhysicalSize::new(sw as u32, sh as u32));
+            let _ = w.set_position(PhysicalPosition::new(area.position.x + (area.size.width as i32 - sw) / 2, area.position.y + ih + (20.0 * k) as i32));
+        }
+    }
+    let _ = w.show();
+    raise_island(app);
 }
 
 /// `drag`, `size` (the next one), `code` (large, for the QR code), `fit` (back to normal) or `close`.
@@ -154,31 +195,42 @@ fn fixed(app: &AppHandle) -> Vec<crate::zoom::Fixed> {
     all
 }
 
-/// Shows or hides the sheet to draw on. The bar has to stay above it.
+/// Turns drawing on or off. What is drawn stays on the screen until it is cleared,
+/// but while drawing is off every click goes through the sheet to the programs below.
 fn show_ink(app: &AppHandle, t: &Target, on: bool) {
     let _ = app.emit_to("ink", "rec", ());
     if !on {
-        hide(app, "ink");
+        if let Some(w) = app.get_webview_window("ink") {
+            let _ = w.set_ignore_cursor_events(true);
+        }
         let _ = app.global_shortcut().unregister("Escape");
         return;
     }
     if let Some(w) = extra(app, "ink") {
+        let _ = w.set_ignore_cursor_events(false);
         platform::place(&w, t.x, t.y, t.w, t.h);
         let _ = w.show();
         platform::place(&w, t.x, t.y, t.w, t.h);
     }
-    for label in ["cam", "rec"] {
-        if let Some(w) = app.get_webview_window(label).filter(|w| w.is_visible().unwrap_or(false)) {
-            let _ = w.set_always_on_top(false);
-            let _ = w.set_always_on_top(true);
-        }
+    if let Some(w) = app.get_webview_window("cam").filter(|w| w.is_visible().unwrap_or(false)) {
+        let _ = w.set_always_on_top(false);
+        let _ = w.set_always_on_top(true);
     }
+    raise_island(app);
     let _ = app.global_shortcut().on_shortcut("Escape", |app, _, e| {
         if e.state == ShortcutState::Pressed {
             let app = app.clone();
             std::thread::spawn(move || rec_do(app.clone(), "nodraw".into(), app.state()));
         }
     });
+}
+
+/// Ends drawing before a snip, which needs the mouse and Esc for itself.
+pub fn drawing_off(app: &AppHandle) {
+    let drawing = app.state::<App>().rec.lock().unwrap().as_ref().is_some_and(|r| !r.draw.is_empty());
+    if drawing {
+        let _ = rec_do(app.clone(), "nodraw".into(), app.state());
+    }
 }
 
 /// Shortcuts that are pressed show up at the bottom of the area.
@@ -211,11 +263,11 @@ fn show_keys(app: &AppHandle, t: &Target, stop: Arc<AtomicBool>) {
 
 fn tell(app: &AppHandle) {
     let _ = app.emit_to("rec", "rec", ());
-    let _ = app.emit_to("frame", "rec", ());
     let _ = app.emit_to("ink", "rec", ());
+    let _ = app.emit_to("script", "rec", ());
 }
 
-/// The person chose what to record. Shows the line around it and the bar with Start.
+/// The person chose what to record. The island counts down, then the recording starts.
 #[tauri::command(async)]
 pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Option<i64>, scroll: Option<bool>) -> R<()> {
     let scroll = scroll == Some(true);
@@ -224,60 +276,61 @@ pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Op
         let g = a.session.lock().unwrap();
         let Some(ses) = g.as_ref() else { return Ok(()) };
         let (x, y, img) = ses.shots.get(index).ok_or("That screen is gone")?;
-        let shift = ses.windows.iter().find(|w| Some(w.id) == window).map_or((0, 0), |w| (x + rect[0] - w.x, y + rect[1] - w.y));
-        let full = rect[2] >= img.width() as i32 && rect[3] >= img.height() as i32;
-        Target { x: x + rect[0], y: y + rect[1], w: rect[2].max(16) as u32, h: rect[3].max(16) as u32, window, shift, full }
+        // A whole screen may be asked for with any size larger than it.
+        let (iw, ih) = (img.width() as i32, img.height() as i32);
+        let (rx, ry) = (rect[0].clamp(0, iw - 1), rect[1].clamp(0, ih - 1));
+        let (rw, rh) = (rect[2].min(iw - rx), rect[3].min(ih - ry));
+        let shift = ses.windows.iter().find(|w| Some(w.id) == window).map_or((0, 0), |w| (x + rx - w.x, y + ry - w.y));
+        let full = rx == 0 && ry == 0 && rw >= iw && rh >= ih;
+        Target { x: x + rx, y: y + ry, w: rw.max(16) as u32, h: rh.max(16) as u32, window, shift, full }
     };
-    let full = t.full;
+    let set = app.state::<App>().settings();
+    let wait = if scroll { 0 } else { set.rec_wait.min(10) };
     // Set first, so that the floating button does not come back when the capture screen closes.
     let control: Arc<Control> = Arc::default();
-    *app.state::<App>().rec.lock().unwrap() = Some(Rec { target: t.clone(), control: control.clone(), stage: if scroll { "scroll" } else { "ready" }, frames: 0, note: String::new(), draw: "", ink: INK.into() });
+    *app.state::<App>().rec.lock().unwrap() = Some(Rec { target: t.clone(), control: control.clone(), stage: if scroll { "scroll" } else { "count" }, frames: 0, note: String::new(), draw: "", ink: INK.into(), wait });
     end(&app);
     if let Some(id) = window {
         platform::to_front(id);
     }
-    // Only on Windows is the window with the line hollow. Elsewhere it would catch the wheel.
-    if !full && (cfg!(windows) || !scroll) {
-        place_frame(&app, t.x, t.y, &t);
-        if let Some(w) = app.get_webview_window("frame") {
-            let _ = w.show();
-            // On Windows the window is hollow, so clicks inside it never reach it.
-            if cfg!(not(windows)) {
-                let _ = w.set_ignore_cursor_events(true);
-            }
-        }
-    }
     tell(&app);
-    place_bar(&app, &t);
+    place_island(&app, &t);
     if scroll {
         scrolling(&app, t, control);
         return Ok(());
     }
-    let set = app.state::<App>().settings();
     if set.rec_cam {
         show_cam(&app, true);
     }
-    // Ready before Start, so that nothing has to wait for them later.
+    if set.rec_script {
+        show_script(&app, true);
+    }
+    // Ready before the start, so that nothing has to wait for them later.
     if set.rec_keys {
         extra(&app, "keys");
     }
     extra(&app, "ink");
-    // The line goes with a window that is moved.
-    if let Some(id) = window {
-        std::thread::spawn(move || {
-            let mut at = (t.x, t.y);
-            while app.state::<App>().rec.lock().unwrap().as_ref().is_some_and(|r| r.target.window == window) {
-                if let Some(Some(p)) = platform::window_at(id) {
-                    let now = (p.0 + t.shift.0, p.1 + t.shift.1);
-                    if now != at {
-                        at = now;
-                        place_frame(&app, at.0, at.1, &t);
-                    }
+    std::thread::spawn(move || {
+        let a = app.state::<App>();
+        loop {
+            let left = {
+                let g = a.rec.lock().unwrap();
+                match g.as_ref() {
+                    Some(r) if r.stage == "count" && Arc::ptr_eq(&r.control, &control) => r.wait,
+                    _ => return, // cancelled, or started with the button
                 }
-                std::thread::sleep(Duration::from_millis(30));
+            };
+            if left == 0 {
+                break;
             }
-        });
-    }
+            std::thread::sleep(Duration::from_secs(1));
+            if let Some(r) = a.rec.lock().unwrap().as_mut().filter(|r| Arc::ptr_eq(&r.control, &control)) {
+                r.wait = r.wait.saturating_sub(1);
+            }
+            tell(&app);
+        }
+        start(&app);
+    });
     Ok(())
 }
 
@@ -291,19 +344,21 @@ pub struct RecState {
     mic: bool,
     system: bool,
     cam: bool,
+    script: bool,
     draw: &'static str,
     ink: String,
+    wait: u8,
 }
 
 #[tauri::command]
 pub fn rec_state(a: State<App>) -> Option<RecState> {
     let set = a.settings();
-    a.rec.lock().unwrap().as_ref().map(|r| RecState { stage: r.stage, ms: r.control.millis.load(SeqCst), paused: r.control.paused.load(SeqCst), frames: r.frames, note: r.note.clone(), mic: set.rec_mic, system: set.rec_system, cam: set.rec_cam, draw: r.draw, ink: r.ink.clone() })
+    a.rec.lock().unwrap().as_ref().map(|r| RecState { stage: r.stage, ms: r.control.millis.load(SeqCst), paused: r.control.paused.load(SeqCst), frames: r.frames, note: r.note.clone(), mic: set.rec_mic, system: set.rec_system, cam: set.rec_cam, script: set.rec_script, draw: r.draw, ink: r.ink.clone(), wait: r.wait })
 }
 
 const INK: &str = "#FF6A13";
 
-/// `start`, `pause`, `frame`, `stop`, `cancel`, `mic`, `system`, `cam`, `pen`, `arrow`, `nodraw`, `wipe`, or a color to draw with.
+/// `start`, `pause`, `frame`, `snip`, `stop`, `cancel`, `mic`, `system`, `cam`, `pen`, `arrow`, `nodraw`, `wipe`, or a color to draw with.
 #[tauri::command(async)]
 pub fn rec_do(app: AppHandle, what: String, a: State<App>) -> R<()> {
     match what.as_str() {
@@ -318,6 +373,15 @@ pub fn rec_do(app: AppHandle, what: String, a: State<App>) -> R<()> {
             let on = set.rec_cam;
             apply(&app, set)?;
             show_cam(&app, on);
+        }
+        "script" => {
+            let mut set = a.settings();
+            set.rec_script = !set.rec_script;
+            let on = set.rec_script;
+            apply(&app, set)?;
+            if a.rec.lock().unwrap().is_some() {
+                show_script(&app, on);
+            }
         }
         "pen" | "arrow" | "nodraw" => {
             let (t, was, now) = {
@@ -342,6 +406,10 @@ pub fn rec_do(app: AppHandle, what: String, a: State<App>) -> R<()> {
             }
         }
         "start" => start(&app),
+        "snip" => {
+            drawing_off(&app);
+            begin(&app, "area", 0);
+        }
         "stop" => {
             stop(&app);
         }
@@ -366,10 +434,13 @@ pub fn rec_do(app: AppHandle, what: String, a: State<App>) -> R<()> {
 }
 
 fn close(app: &AppHandle) {
-    *app.state::<App>().rec.lock().unwrap() = None;
+    let drawing = app.state::<App>().rec.lock().unwrap().take().is_some_and(|r| !r.draw.is_empty());
     hide(app, "rec");
-    hide(app, "frame");
-    if hide(app, "ink") {
+    hide(app, "script");
+    let _ = app.emit_to("ink", "rec", ());
+    let _ = app.emit_to("script", "rec", ());
+    hide(app, "ink");
+    if drawing {
         let _ = app.global_shortcut().unregister("Escape");
     }
     show_cam(app, false);
@@ -388,7 +459,7 @@ pub fn stop(app: &AppHandle) -> bool {
         }
         r.stage
     };
-    if stage == "ready" {
+    if stage == "ready" || stage == "count" {
         let app = app.clone();
         std::thread::spawn(move || close(&app));
     } else {
@@ -430,8 +501,9 @@ fn start(app: &AppHandle) {
     let a = app.state::<App>();
     let (target, control) = {
         let mut g = a.rec.lock().unwrap();
-        let Some(r) = g.as_mut().filter(|r| r.stage == "ready") else { return };
+        let Some(r) = g.as_mut().filter(|r| r.stage == "ready" || r.stage == "count") else { return };
         r.stage = "on";
+        r.wait = 0;
         (r.target.clone(), r.control.clone())
     };
     let app = app.clone();
@@ -554,26 +626,59 @@ pub fn serve(app: &AppHandle, id: i64, range: Option<&str>) -> Response<Vec<u8>>
     r.body(data).unwrap()
 }
 
-/// Makes a new video of the part between `from` and `to` (thousandths of a second), and answers its number.
+static EDIT_STOP: AtomicBool = AtomicBool::new(false);
+
+/// Makes a new video from parts of recordings, and answers its number. The screen hears `edited` with the percent done.
 #[tauri::command(async)]
-pub fn trim_video(app: AppHandle, id: i64, from: i64, to: i64, a: State<App>) -> R<i64> {
-    let (it, source, (new, path), limit) = {
-        let st = a.store.lock().unwrap();
-        (st.get(id)?, st.file(id, "video"), st.new_video()?, st.settings().limit)
-    };
-    if to - from < 100 {
+pub fn edit_video(app: AppHandle, parts: Vec<crate::edit::Part>, a: State<App>) -> R<i64> {
+    let first = parts.first().ok_or("There is nothing left to save")?.id;
+    if crate::edit::length(&parts) < 1_000_000 {
         return Err("That part is too short".into());
     }
+    let (it, (new, path), limit) = {
+        let st = a.store.lock().unwrap();
+        (st.get(first)?, st.new_video()?, st.settings().limit)
+    };
+    let sources: std::collections::HashMap<i64, (PathBuf, u32, u32)> = {
+        let st = a.store.lock().unwrap();
+        parts.iter().map(|p| st.get(p.id).map(|i| (p.id, (st.file(p.id, "video"), i.w, i.h)))).collect::<R<_>>()?
+    };
+    EDIT_STOP.store(false, SeqCst);
+    let started = Instant::now();
+    let (app2, p2, out) = (app.clone(), parts.clone(), path.clone());
     // On its own thread, because Windows video needs a thread without windows.
-    let (w, h, p) = (it.w, it.h, path);
-    std::thread::spawn(move || platform::trim(&source, &p, w, h, FPS, from * 10_000, to * 10_000)).join().map_err(|_| "The video could not be trimmed")??;
+    let done = std::thread::spawn(move || {
+        let last = std::sync::Mutex::new(-1i64);
+        crate::edit::render(&p2, |id| sources.get(&id).map(|(path, w, h)| crate::edit::Source { path: path.clone(), w: *w, h: *h }).ok_or_else(|| "A video in the edit is missing".to_string()), &out, (it.w, it.h), FPS, &EDIT_STOP, |share| {
+            let pct = (share * 100.0) as i64;
+            let mut l = last.lock().unwrap();
+            if pct != *l {
+                *l = pct;
+                let _ = app2.emit("edited", pct);
+            }
+        })
+    })
+    .join()
+    .map_err(|_| "The video could not be saved")?;
+    crate::timing::note("edit_video", started.elapsed(), &format!("{} parts, {:.1} s of video", parts.len(), crate::edit::length(&parts) as f64 / 1e7));
+    if let Err(e) = done {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
     let st = a.store.lock().unwrap();
-    let first = image::open(st.file(id, "thumb")).map_err(s)?.to_rgba8();
-    let first = image::imageops::resize(&first, w, h, image::imageops::FilterType::Triangle);
-    st.add_video(new, &first, to - from, limit)?;
+    let thumb = image::open(st.file(first, "thumb")).map_err(s)?.to_rgba8();
+    let thumb = image::imageops::resize(&thumb, it.w, it.h, image::imageops::FilterType::Triangle);
+    st.add_video(new, &thumb, crate::edit::length(&parts) / 10_000, limit)?;
+    st.same_place(first, new)?;
     drop(st);
     changed(&app);
     Ok(new)
+}
+
+/// Stops saving an edited video.
+#[tauri::command]
+pub fn stop_edit() {
+    EDIT_STOP.store(true, SeqCst);
 }
 
 #[tauri::command(async)]
@@ -685,13 +790,13 @@ pub fn start_steps(app: &AppHandle) {
         if g.is_some() {
             return;
         }
-        *g = Some(Rec { target: t.clone(), control: control.clone(), stage: "steps", frames: 0, note: String::new(), draw: "", ink: INK.into() });
+        *g = Some(Rec { target: t.clone(), control: control.clone(), stage: "steps", frames: 0, note: String::new(), draw: "", ink: INK.into(), wait: 0 });
     }
     hide(app, "float");
     hide(app, "panel");
     hide(app, "toast");
     tell(app);
-    place_bar(app, &t);
+    place_island(app, &t);
 
     let (tx, rx) = std::sync::mpsc::channel::<platform::Click>();
     let stop: Arc<AtomicBool> = Arc::default();

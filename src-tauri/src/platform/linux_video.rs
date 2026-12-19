@@ -111,3 +111,49 @@ pub fn trim(from: &Path, to: &Path, _: u32, _: u32, _: u32, a: i64, b: i64) -> R
     let ok = Command::new(program()).args(["-y", "-v", "error", "-i"]).arg(from).args(["-ss", &s(a), "-to", &s(b), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4"]).arg(to).status().map_err(|e| e.to_string())?.success();
     if ok { Ok(()) } else { Err("ffmpeg failed".into()) }
 }
+
+/// A picture or a piece of sound from a video. Times are in 100 ns from the start of the file.
+pub enum Sample {
+    /// NV12, exactly the size of the recording
+    Video { time: i64, nv12: Vec<u8> },
+    /// Left and right, 48 000 times a second
+    Audio { time: i64, pcm: Vec<i16> },
+}
+
+/// Reads a video from `from` (100 ns) on, with two `ffmpeg` programs: one for pictures and one for sound.
+pub struct Reader {
+    video: Option<std::process::ChildStdout>,
+    _video: std::process::Child,
+    audio: Option<Vec<i16>>,
+    size: usize,
+    from: i64,
+    frame: i64,
+}
+
+impl Reader {
+    pub fn open(path: &Path, w: u32, h: u32, from: i64) -> R<Self> {
+        use std::process::Stdio;
+        let at = format!("{:.4}", from as f64 / 1e7);
+        let mut child = Command::new(program()).args(["-v", "error", "-ss", &at, "-i"]).arg(outside(path))
+            .args(["-f", "rawvideo", "-pix_fmt", "nv12", "-s", &format!("{w}x{h}"), "-r", "30", "-"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let sound = Command::new(program()).args(["-v", "error", "-ss", &at, "-i"]).arg(outside(path)).args(["-vn", "-f", "s16le", "-ac", "2", "-ar", "48000", "-"]).stderr(Stdio::null()).output().map_err(|e| e.to_string())?;
+        let pcm: Vec<i16> = sound.stdout.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        Ok(Self { video: child.stdout.take(), _video: child, audio: (!pcm.is_empty()).then_some(pcm), size: (w * h * 3 / 2) as usize, from, frame: 0 })
+    }
+    pub fn has_audio(&self) -> bool {
+        self.audio.is_some()
+    }
+    pub fn next(&mut self) -> R<Option<Sample>> {
+        use std::io::Read;
+        if let Some(out) = self.video.as_mut() {
+            let mut nv12 = vec![0u8; self.size];
+            if out.read_exact(&mut nv12).is_ok() {
+                let time = self.from + self.frame * 10_000_000 / 30;
+                self.frame += 1;
+                return Ok(Some(Sample::Video { time, nv12 }));
+            }
+            self.video = None;
+        }
+        Ok(self.audio.take().map(|pcm| Sample::Audio { time: self.from, pcm }))
+    }
+}

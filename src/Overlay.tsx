@@ -1,23 +1,51 @@
 import { emit } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
-import { call, load as picture, pic, run, useEvent, type WinRect } from './api'
+import { call, load as picture, pic, run, useEvent, type Settings, type WinRect } from './api'
 import { Icon, type IconName } from './Icon'
 
-type Mode = 'area' | 'window' | 'free' | 'scroll' | 'text' | 'color'
-type State = { token: number; mode: Mode; video: boolean; active: boolean; windows: WinRect[] }
+type Mode = 'area' | 'window' | 'free' | 'scroll' | 'text' | 'color' | 'measure'
+type State = { token: number; mode: Mode; video: boolean; active: boolean; windows: WinRect[]; screens: number }
 type Pt = [number, number]
 
-const MODES: [Mode | 'full', string, IconName][] = [['area', 'Area', 'area'], ['window', 'Window', 'window'], ['full', 'Full screen', 'full'], ['free', 'Freeform', 'free'], ['scroll', 'Scrolling capture', 'scroll'], ['text', 'Copy text', 'text'], ['color', 'Pick color', 'color']]
+const MODES: [Mode | 'full', string, IconName][] = [['area', 'Area', 'area'], ['window', 'Window', 'window'], ['full', 'Full screen', 'full'], ['free', 'Freeform', 'free'], ['scroll', 'Scrolling capture', 'scroll'], ['text', 'Copy text', 'text'], ['color', 'Pick color', 'color'], ['measure', 'Measure', 'ruler']]
 const REC = ['area', 'window', 'full']
 const HINT: Record<Mode, string> = {
   area: 'Drag over the part you want', window: 'Click the window you want', free: 'Draw around anything, in any shape',
   scroll: 'Drag over the part that scrolls, such as a web page or a chat',
   text: 'Drag over words to copy them as text', color: 'Click anywhere to copy its color',
+  measure: 'Point at a gap or a button to see its size, or drag. Click to copy',
 }
+const WAITS = [0, 3, 5, 10]
+type Flag = 'recMic' | 'recSystem' | 'recCam' | 'recKeys' | 'recZoom' | 'recScript'
+const FLAGS: [Flag, IconName, string][] = [['recMic', 'mic', 'Microphone'], ['recSystem', 'sound', 'Computer sound'], ['recCam', 'cam', 'Camera'], ['recScript', 'script', 'Teleprompter'], ['recKeys', 'keys', 'Show the shortcuts you press'], ['recZoom', 'cursor', 'Zoom in where you click']]
+
+/** What a recording takes, chosen before it starts. Saved like the other settings. */
+function RecSettings() {
+  const [s, setS] = useState<Settings | null>(null)
+  useEffect(() => { call<{ settings: Settings }>('get_settings').then((r) => setS(r.settings), () => {}) }, [])
+  if (!s) return null
+  const save = (p: Partial<Settings>) => { const n = { ...s, ...p }; setS(n); run('set_settings', { settings: n }) }
+  const wait = s.recWait ?? 3
+  return <>
+    {FLAGS.map(([key, icon, name]) => <button key={key} className={s[key] ? 'icon' : 'icon out'} aria-pressed={!!s[key]} aria-label={name} title={`${name}: ${s[key] ? 'on' : 'off'}`} onClick={() => save({ [key]: !s[key] })}><Icon name={icon} /></button>)}
+    <button className={wait ? 'icon' : 'icon out'} aria-label={wait ? `Countdown of ${wait} seconds` : 'No countdown'} title={`Countdown: ${wait ? `${wait} seconds` : 'off'}`} onClick={() => save({ recWait: WAITS[(WAITS.indexOf(wait) + 1) % WAITS.length] })}>{wait ? <b>{wait}s</b> : <Icon name="timer" />}</button>
+  </>
+}
+
 const box = (p: Pt[]) => {
   const xs = p.map((a) => a[0]), ys = p.map((a) => a[1]), x = Math.min(...xs), y = Math.min(...ys)
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
 }
+
+/** The run of pixels around `at` in one row or column that have about the same color: the gap or button under the mouse. */
+function run1(px: Uint8ClampedArray, at: number): [number, number] {
+  const n = px.length / 4, same = (i: number) => Math.abs(px[i * 4] - px[at * 4]) < 20 && Math.abs(px[i * 4 + 1] - px[at * 4 + 1]) < 20 && Math.abs(px[i * 4 + 2] - px[at * 4 + 2]) < 20
+  let a = at, b = at + 1
+  while (a > 0 && same(a - 1)) a--
+  while (b < n && same(b)) b++
+  return [a, b]
+}
+const sizeText = (r: { w: number; h: number }) => `${Math.round(r.w)} × ${Math.round(r.h)}`
 
 /** Covers one monitor with its frozen picture. All points are in pixels of that picture. */
 export function Overlay({ index }: { index: number }) {
@@ -42,10 +70,10 @@ export function Overlay({ index }: { index: number }) {
   useEffect(() => { load() }, [load])
   useEvent('capture', load)
   const toMode = (m: Mode) => { setMode(m); setDrag(null); setAt(null) }
-  const toVideo = (v: boolean) => { setVideo(v); setDrag(null); if (v && !REC.includes(mode)) setMode('area') }
+  const [lit, setLit] = useState(-1)
   // The bar is on one screen. The other screens hear about changes through events.
   useEvent('mode', (m) => toMode(m as Mode))
-  useEvent('video', (v) => toVideo(v as boolean))
+  useEvent('lit', (n) => setLit(n as number))
   useEffect(() => {
     const f = () => setView([innerWidth, innerHeight])
     addEventListener('resize', f)
@@ -84,8 +112,15 @@ export function Overlay({ index }: { index: number }) {
     video || mode === 'scroll' ? close('choose_recording', { scroll: !video, index, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)], window: video ? r.id ?? null : null }) : close('finish_region', { index, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)], points: points ?? null, readText: mode === 'text' })
 
   const choose = (id: Mode | 'full') => { if (id === 'full') finish({ x: 0, y: 0, w: size[0], h: size[1] }); else { toMode(id); emit('mode', id) } }
+  /** A whole screen for a recording. */
+  const screen = (n: number) => close('choose_recording', { index: n, rect: [0, 0, 1 << 20, 1 << 20], window: null })
   // Number keys and Esc come from the Rust side, so they work even when another program has the keyboard.
-  useEvent('key', (n) => { const m = st && MODES[Number(n) - 1]; if (m && (!video || REC.includes(m[0]))) choose(m[0]) })
+  useEvent('key', (n) => {
+    if (!st) return
+    if (!video) { const m = MODES[Number(n) - 1]; if (m) choose(m[0]); return }
+    const m = REC[Number(n) - 1]
+    if (m === 'full') screen(index); else if (m) choose(m as Mode)
+  })
 
   useEffect(() => {
     const c = loupe.current?.getContext('2d'), src = pixels.current
@@ -97,7 +132,16 @@ export function Overlay({ index }: { index: number }) {
     c.strokeStyle = '#FFFFFF'; c.lineWidth = 1.5; c.strokeRect(50, 50, 10, 10)
   }, [at])
 
+  /** The size of the plain area under the mouse, in both directions. */
+  const reach = (p: Pt) => {
+    const g = pixels.current
+    if (!g) return null
+    const x = Math.min(size[0] - 1, Math.floor(p[0])), y = Math.min(size[1] - 1, Math.floor(p[1]))
+    const [x0, x1] = run1(g.getImageData(0, y, size[0], 1).data, x), [y0, y1] = run1(g.getImageData(x, 0, 1, size[1]).data, y)
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  }
   if (!st) return null
+  const gap = mode === 'measure' && !drag && at ? reach(at) : null
   const r = mode === 'window' ? at && under(at) : drag && mode !== 'free' ? box(drag) : null
   const css = r && { left: r.x / k[0], top: r.y / k[1], width: r.w / k[0], height: r.h / k[1] }
 
@@ -113,20 +157,31 @@ export function Overlay({ index }: { index: number }) {
       }}
       onPointerMove={(e) => {
         const p = point(e)
-        if (mode === 'window' || mode === 'color') setAt(p)
+        if (mode === 'window' || mode === 'color' || (mode === 'measure' && !drag)) setAt(p)
         else if (drag) setDrag(mode === 'free' ? [...drag, p] : [drag[0], p])
       }}
       onPointerLeave={() => setAt(null)}
       onPointerUp={(e) => {
         if (!drag) return
         const pts: Pt[] = mode === 'free' ? drag : [drag[0], point(e)], b = box(pts)
+        if (mode === 'measure') {
+          const m = b.w < 4 && b.h < 4 ? reach(point(e)) : b
+          setDrag(null)
+          if (m) close('finish_measure', { text: sizeText(m) })
+          return
+        }
         if (b.w < 4 || b.h < 4) setDrag(null); else finish(b, mode === 'free' ? pts : undefined)
       }}
     >
       {/* A canvas and not an image: an image may be decoded only after the window is already visible. */}
       <canvas ref={shot} />
-      {css ? <div className="cut" style={css} /> : mode !== 'color' && <div className="dim" />}
+      {css ? <div className="cut" style={css} /> : mode !== 'color' && mode !== 'measure' && <div className="dim" />}
       {css && <div className="measure" style={{ left: css.left, top: css.top > 40 ? css.top - 34 : css.top + 8 }}>{Math.round(r!.w)} × {Math.round(r!.h)}</div>}
+      {gap && at && <>
+        <div className="reach" style={{ left: gap.x / k[0], top: at[1] / k[1], width: gap.w / k[0], height: 1 }} />
+        <div className="reach tall" style={{ left: at[0] / k[0], top: gap.y / k[1], width: 1, height: gap.h / k[1] }} />
+        <div className="measure" style={{ left: Math.min(at[0] / k[0] + 14, view[0] - 110), top: Math.min(at[1] / k[1] + 14, view[1] - 34) }}>{sizeText(gap)}</div>
+      </>}
       {mode === 'free' && drag && <svg viewBox={`0 0 ${size[0]} ${size[1]}`} preserveAspectRatio="none"><polygon points={drag.join(' ')} fill="rgb(255 255 255 / .25)" stroke="#fff" strokeWidth={2.5 * k[0]} /></svg>}
       {mode === 'color' && at && (
         <div className="picker" style={{ left: Math.min(at[0] / k[0] + 20, view[0] - 140), top: Math.min(at[1] / k[1] + 20, view[1] - 170) }}>
@@ -134,20 +189,35 @@ export function Overlay({ index }: { index: number }) {
           <span><i style={{ background: hex(at) }} />{hex(at)}</span>
         </div>
       )}
-      {st.active && !drag && (
+      {video && st.screens > 1 && !st.active && !drag && mode !== 'window' && <button className={lit === index ? 'whole lit' : 'whole'} onPointerDown={(e) => e.stopPropagation()} onClick={() => screen(index)}><Icon name="full" size={22} />Record screen {index + 1}</button>}
+      {lit === index && <div className="lit" />}
+      {st.active && !drag && video && (
         <div className="bar" onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onPointerEnter={() => setAt(null)}>
           <div>
-            <div className="seg"><button aria-pressed={!video} onClick={() => { toVideo(false); emit('video', false) }}>Picture</button><button aria-pressed={video} onClick={() => { toVideo(true); emit('video', true) }}>Video</button></div>
+            <button className="icon" aria-label="Area" title="Record an area (1)" aria-pressed={mode === 'area'} onClick={() => choose('area')}><Icon name="area" /></button>
+            <button className="icon" aria-label="Window" title="Record one window (2)" aria-pressed={mode === 'window'} onClick={() => choose('window')}><Icon name="window" /></button>
+            {st.screens < 2 ? <button className="icon" aria-label="Full screen" title="Record the whole screen (3)" onClick={() => screen(index)}><Icon name="full" /></button>
+              : Array.from({ length: st.screens }, (_, n) => <button key={n} className="pill" title={`Record all of screen ${n + 1}`} onPointerEnter={() => emit('lit', n)} onPointerLeave={() => emit('lit', -1)} onClick={() => { emit('lit', -1); screen(n) }}>Screen {n + 1}</button>)}
             <hr />
-            {MODES.filter((m) => !video || REC.includes(m[0])).map(([id, label, icon], i) => (
+            <RecSettings />
+            <hr />
+            <button className="icon" aria-label="Cancel" title="Cancel (Esc)" onClick={() => close('cancel_capture')}><Icon name="x" size={16} /></button>
+          </div>
+          <p>{mode === 'window' ? 'Click the window to record' : st.screens > 1 ? 'Drag over the part to record, or choose a screen' : 'Drag over the part to record, or choose the full screen'}</p>
+        </div>
+      )}
+      {st.active && !drag && !video && (
+        <div className="bar" onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onPointerEnter={() => setAt(null)}>
+          <div>
+            {MODES.map(([id, label, icon], i) => (
               <button key={id} className="icon" aria-label={label} title={`${label} (${i + 1})`} aria-pressed={mode === id} onClick={() => choose(id)}><Icon name={icon} /></button>
             ))}
             <hr />
-            {!video && (delays ? [3, 5, 10].map((n) => <button key={n} className="icon" aria-label={`Wait ${n} seconds`} title={`Wait ${n} seconds`} onClick={() => close('start_capture', { mode, delay: n })}>{n}s</button>)
+            {(delays ? [3, 5, 10].map((n) => <button key={n} className="icon" aria-label={`Wait ${n} seconds`} title={`Wait ${n} seconds`} onClick={() => close('start_capture', { mode, delay: n })}>{n}s</button>)
               : <button className="icon" aria-label="Delay" title="Wait a few seconds first" onClick={() => setDelays(true)}><Icon name="timer" /></button>)}
             <button className="icon" aria-label="Cancel" title="Cancel (Esc)" onClick={() => close('cancel_capture')}><Icon name="x" size={16} /></button>
           </div>
-          <p>{video ? (mode === 'window' ? 'Click the window to record' : 'Drag over the part to record') : HINT[mode]}</p>
+          <p>{HINT[mode]}</p>
         </div>
       )}
     </div>

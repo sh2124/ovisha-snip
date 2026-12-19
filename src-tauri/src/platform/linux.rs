@@ -117,3 +117,10 @@ pub fn paste(_: i64) {
     std::thread::sleep(std::time::Duration::from_millis(160));
     xdo(&["key", "ctrl+v"]);
 }
+
+pub fn open_url(url: &str) -> Result<(), String> {
+    std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ()).map_err(|_| "The browser could not be opened".into())
+}
+
+/// Windows cuts the window to this shape. Here the transparent corners are left as they are.
+pub fn round(_: &tauri::WebviewWindow, _: i32, _: i32, _: i32) {}

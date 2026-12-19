@@ -15,6 +15,8 @@ const keyOf = (t: Pick) => Object.keys(KEYS).find((k) => KEYS[k] === t)!.toUpper
 const STYLES: [ArrowStyle, string][] = [['line', 'Simple'], ['curve', 'Curved'], ['block', 'Block'], ['taper', 'Tapered'], ['double', 'Two-way'], ['dotted', 'Dotted'], ['elbow', 'Corner'], ['dot', 'Pointer']]
 const COLORS: [string, string][] = [['Red', '#D4320C'], ['Blue', '#1F5FA8'], ['Navy', '#071D49'], ['Green', '#1B7A4B'], ['Black', '#16181D']]
 const EMPTY: Doc = { shapes: [], crop: null }
+/** Languages offered for Translate, which opens Google Translate in the browser. */
+const TRANSLATE: [string, string][] = [['en', 'English'], ['mr', 'Marathi'], ['hi', 'Hindi'], ['gu', 'Gujarati'], ['kn', 'Kannada'], ['ta', 'Tamil'], ['te', 'Telugu'], ['ml', 'Malayalam'], ['bn', 'Bengali'], ['pa', 'Punjabi'], ['ur', 'Urdu'], ['ar', 'Arabic'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['zh-CN', 'Chinese'], ['ja', 'Japanese'], ['ru', 'Russian']]
 
 function StylePreview({ style }: { style: ArrowStyle }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -186,6 +188,9 @@ export function Editor({ id, active, leaving }: TabProps) {
     const rows = tableOf(picked.length ? picked : lines), esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)
     call('copy_guide', { html: `<table>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`, text: rows.map((r) => r.join('\t')).join('\r\n') }).then(() => setStatus('Table copied. Paste it in Excel or Word'), (e) => setStatus(String(e)))
   }
+  const translate = (to: string) => {
+    call<boolean>('translate', { text: textOf(picked.length ? picked : lines), to }).then((all) => setStatus(all ? 'Opened in your browser' : 'The text is long. Its first part is in your browser'), (e) => setStatus(String(e)))
+  }
   const hideWords = (l: Word[][], none: string) => {
     const parts = l.flatMap((x) => pieces(x, 3))
     if (!parts.length) return setStatus(none)
@@ -335,6 +340,10 @@ export function Editor({ id, active, leaving }: TabProps) {
           <div className="options text">
             <button className="pill" title="Copy (Ctrl + C)" onClick={copyWords}><Icon name="copy" size={15} />{picked.length ? 'Copy selection' : 'Copy all text'}</button>
             <button className="pill" title="Keeps rows and columns, for Excel or Word" onClick={copyTable}><Icon name="table" size={15} />Copy as table</button>
+            <Menu up label="Translate in your browser" className="pill" button={<><Icon name="globe" size={15} />Translate</>}>
+              <p>Opens Google Translate in your browser with this text.</p>
+              <div className="langs">{TRANSLATE.map(([code, name]) => <button key={code} onClick={() => translate(code)}>{name}</button>)}</div>
+            </Menu>
             <button className="pill" title={picked.length ? 'Cover the selected words' : 'Cover emails, phone numbers and card numbers'} onClick={() => picked.length ? hideWords(picked, '') : hideWords(secrets(lines), 'No emails or long numbers found')}><Icon name="hide" size={15} />{picked.length ? 'Hide selection' : 'Hide private details'}</button>
           </div>
         )}
