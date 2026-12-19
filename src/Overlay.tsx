@@ -3,21 +3,32 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'rea
 import { call, load as picture, pic, run, useEvent, type WinRect } from './api'
 import { Icon, type IconName } from './Icon'
 
-type Mode = 'area' | 'window' | 'free' | 'scroll' | 'text' | 'color'
+type Mode = 'area' | 'window' | 'free' | 'scroll' | 'text' | 'color' | 'measure'
 type State = { token: number; mode: Mode; video: boolean; active: boolean; windows: WinRect[] }
 type Pt = [number, number]
 
-const MODES: [Mode | 'full', string, IconName][] = [['area', 'Area', 'area'], ['window', 'Window', 'window'], ['full', 'Full screen', 'full'], ['free', 'Freeform', 'free'], ['scroll', 'Scrolling capture', 'scroll'], ['text', 'Copy text', 'text'], ['color', 'Pick color', 'color']]
+const MODES: [Mode | 'full', string, IconName][] = [['area', 'Area', 'area'], ['window', 'Window', 'window'], ['full', 'Full screen', 'full'], ['free', 'Freeform', 'free'], ['scroll', 'Scrolling capture', 'scroll'], ['text', 'Copy text', 'text'], ['color', 'Pick color', 'color'], ['measure', 'Measure', 'ruler']]
 const REC = ['area', 'window', 'full']
 const HINT: Record<Mode, string> = {
   area: 'Drag over the part you want', window: 'Click the window you want', free: 'Draw around anything, in any shape',
   scroll: 'Drag over the part that scrolls, such as a web page or a chat',
   text: 'Drag over words to copy them as text', color: 'Click anywhere to copy its color',
+  measure: 'Point at a gap or a button to see its size, or drag. Click to copy',
 }
 const box = (p: Pt[]) => {
   const xs = p.map((a) => a[0]), ys = p.map((a) => a[1]), x = Math.min(...xs), y = Math.min(...ys)
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
 }
+
+/** The run of pixels around `at` in one row or column that have about the same color: the gap or button under the mouse. */
+function run1(px: Uint8ClampedArray, at: number): [number, number] {
+  const n = px.length / 4, same = (i: number) => Math.abs(px[i * 4] - px[at * 4]) < 20 && Math.abs(px[i * 4 + 1] - px[at * 4 + 1]) < 20 && Math.abs(px[i * 4 + 2] - px[at * 4 + 2]) < 20
+  let a = at, b = at + 1
+  while (a > 0 && same(a - 1)) a--
+  while (b < n && same(b)) b++
+  return [a, b]
+}
+const sizeText = (r: { w: number; h: number }) => `${Math.round(r.w)} × ${Math.round(r.h)}`
 
 /** Covers one monitor with its frozen picture. All points are in pixels of that picture. */
 export function Overlay({ index }: { index: number }) {
@@ -97,7 +108,16 @@ export function Overlay({ index }: { index: number }) {
     c.strokeStyle = '#FFFFFF'; c.lineWidth = 1.5; c.strokeRect(50, 50, 10, 10)
   }, [at])
 
+  /** The size of the plain area under the mouse, in both directions. */
+  const reach = (p: Pt) => {
+    const g = pixels.current
+    if (!g) return null
+    const x = Math.min(size[0] - 1, Math.floor(p[0])), y = Math.min(size[1] - 1, Math.floor(p[1]))
+    const [x0, x1] = run1(g.getImageData(0, y, size[0], 1).data, x), [y0, y1] = run1(g.getImageData(x, 0, 1, size[1]).data, y)
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  }
   if (!st) return null
+  const gap = mode === 'measure' && !drag && at ? reach(at) : null
   const r = mode === 'window' ? at && under(at) : drag && mode !== 'free' ? box(drag) : null
   const css = r && { left: r.x / k[0], top: r.y / k[1], width: r.w / k[0], height: r.h / k[1] }
 
@@ -113,20 +133,31 @@ export function Overlay({ index }: { index: number }) {
       }}
       onPointerMove={(e) => {
         const p = point(e)
-        if (mode === 'window' || mode === 'color') setAt(p)
+        if (mode === 'window' || mode === 'color' || (mode === 'measure' && !drag)) setAt(p)
         else if (drag) setDrag(mode === 'free' ? [...drag, p] : [drag[0], p])
       }}
       onPointerLeave={() => setAt(null)}
       onPointerUp={(e) => {
         if (!drag) return
         const pts: Pt[] = mode === 'free' ? drag : [drag[0], point(e)], b = box(pts)
+        if (mode === 'measure') {
+          const m = b.w < 4 && b.h < 4 ? reach(point(e)) : b
+          setDrag(null)
+          if (m) close('finish_measure', { text: sizeText(m) })
+          return
+        }
         if (b.w < 4 || b.h < 4) setDrag(null); else finish(b, mode === 'free' ? pts : undefined)
       }}
     >
       {/* A canvas and not an image: an image may be decoded only after the window is already visible. */}
       <canvas ref={shot} />
-      {css ? <div className="cut" style={css} /> : mode !== 'color' && <div className="dim" />}
+      {css ? <div className="cut" style={css} /> : mode !== 'color' && mode !== 'measure' && <div className="dim" />}
       {css && <div className="measure" style={{ left: css.left, top: css.top > 40 ? css.top - 34 : css.top + 8 }}>{Math.round(r!.w)} × {Math.round(r!.h)}</div>}
+      {gap && at && <>
+        <div className="reach" style={{ left: gap.x / k[0], top: at[1] / k[1], width: gap.w / k[0], height: 1 }} />
+        <div className="reach tall" style={{ left: at[0] / k[0], top: gap.y / k[1], width: 1, height: gap.h / k[1] }} />
+        <div className="measure" style={{ left: Math.min(at[0] / k[0] + 14, view[0] - 110), top: Math.min(at[1] / k[1] + 14, view[1] - 34) }}>{sizeText(gap)}</div>
+      </>}
       {mode === 'free' && drag && <svg viewBox={`0 0 ${size[0]} ${size[1]}`} preserveAspectRatio="none"><polygon points={drag.join(' ')} fill="rgb(255 255 255 / .25)" stroke="#fff" strokeWidth={2.5 * k[0]} /></svg>}
       {mode === 'color' && at && (
         <div className="picker" style={{ left: Math.min(at[0] / k[0] + 20, view[0] - 140), top: Math.min(at[1] / k[1] + 20, view[1] - 170) }}>
