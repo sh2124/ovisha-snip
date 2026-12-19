@@ -2,15 +2,16 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type Item = { id: number; kind: 'snip' | 'image' | 'video' | 'text' | 'color' | 'step'; text: string | null; w: number; h: number; ms: number; created: number; pinned: boolean; marked: boolean; rev: number; found: string | null }
+export type Item = { id: number; kind: 'snip' | 'image' | 'video' | 'text' | 'color' | 'step'; text: string | null; w: number; h: number; ms: number; created: number; pinned: boolean; marked: boolean; rev: number; found: string | null; folder: number | null; tags: string[] }
 export type Settings = {
   saveSnips: boolean; saveText: boolean; saveImages: boolean; saveFile: boolean; animate: boolean; autoUpdate: boolean; theme: 'system' | 'light' | 'dark'; languages: string[]; startWithWindows: boolean
   limit: number; blocked: string[]; keys: Record<string, string>
   floatOn: boolean; floatButtons: string[]; floatVertical: boolean; floatFade: boolean
-  recMic: boolean; recSystem: boolean; recPointer: boolean; recClicks: boolean; recZoom: boolean; recKeys: boolean; recCam: boolean; cam: string; camSize: number; readPictures: boolean
+  recMic: boolean; recSystem: boolean; recPointer: boolean; recClicks: boolean; recZoom: boolean; recKeys: boolean; recCam: boolean; recWait: number; recScript: boolean; cam: string; camSize: number; readPictures: boolean
 }
 export type Step = { title: string; text: string; item: number | null }
-export type Guide = { id: number; title: string; intro: string; steps: Step[]; changed: number }
+export type Guide = { id: number; title: string; intro: string; steps: Step[]; changed: number; folder: number | null; tags: string[] }
+export type Folder = { id: number; name: string }
 export type WinRect = { id: number; x: number; y: number; w: number; h: number; title: string }
 
 /** Address of a picture served by the Rust side. */

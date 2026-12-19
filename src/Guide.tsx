@@ -36,7 +36,7 @@ export function GuideView({ id, active, leaving }: TabProps) {
   useEffect(() => { call<Guide>('get_guide', { id }).then((g) => { setTitle(g.title); setIntro(g.intro); setRows(rowsOf(g.steps)) }, (e) => setStatus(String(e))) }, [id])
 
   const steps = (rows ?? []).map(({ title, text, item }): Step => ({ title, text, item }))
-  const guide: Guide = { id, title, intro, steps, changed: 0 }
+  const guide: Guide = { id, title, intro, steps, changed: 0, folder: null, tags: [] }
   const now = useRef(guide)
   now.current = guide
   const save = useCallback(async () => {
