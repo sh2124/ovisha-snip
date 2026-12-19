@@ -1,6 +1,6 @@
 [package]
 name = "ovisha-snip"
-version = "0.7.0"
+version = "0.9.0"
 description = "Snipping tool and clipboard history"
 authors = ["Ovisha Technologies"]
 license = "MIT"

@@ -139,3 +139,32 @@ impl Drop for Dup {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The quick copy must give the same pixels as the slow one. Some test machines have no screen to share; they only say so.
+    #[test]
+    fn quick_copy_matches_gdi() {
+        let (x, y, w, h) = (10, 20, 320, 200);
+        let mut d = match Dup::new(x, y, w, h) {
+            Ok(d) => d,
+            Err(e) => return println!("quick copy not available here: {e}"),
+        };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let t = std::time::Instant::now();
+        d.grab(x, y, &mut px).unwrap();
+        let first = t.elapsed();
+        let t = std::time::Instant::now();
+        for _ in 0..30 {
+            d.grab(x, y, &mut px).unwrap();
+        }
+        println!("quick copy: first {first:?}, then {:?} each", t.elapsed() / 30);
+        let slow = super::super::capture(x, y, w, h).unwrap();
+        let same = slow.pixels().zip(px.chunks_exact(4)).filter(|(a, b)| a[0].abs_diff(b[2]) <= 2 && a[1].abs_diff(b[1]) <= 2 && a[2].abs_diff(b[0]) <= 2).count();
+        println!("{same} of {} pixels match", w * h);
+        assert!(same as f64 >= (w * h) as f64 * 0.98);
+        assert!(!d.fits(-100000, 0));
+    }
+}
