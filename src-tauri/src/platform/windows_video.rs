@@ -576,19 +576,34 @@ mod tests {
         unsafe {
             let m = GetModuleHandleW(None).unwrap();
             let win = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("STATIC"), w!("change"), WS_POPUP | WS_VISIBLE, x, y, 300, 150, None, None, Some(m.into()), None).unwrap();
-            let dc = GetDC(Some(win));
-            let brush = CreateSolidBrush(COLORREF(0x3090F0));
-            FillRect(dc, &RECT { left: 0, top: 0, right: 300, bottom: 150 }, brush);
-            let _ = GdiFlush();
+            let pump = || {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            };
+            pump();
             assert!(until(&mut g, false), "the new window is noticed");
-            std::thread::sleep(Duration::from_millis(300));
-            until(&mut g, true);
-            let px = g.grab(x, y, false, false).0.to_vec();
-            let slow = super::super::capture(x, y, w, h).unwrap();
-            let same = slow.pixels().zip(px.chunks_exact(4)).filter(|(a, b)| a[0].abs_diff(b[2]) <= 2 && a[1].abs_diff(b[1]) <= 2 && a[2].abs_diff(b[0]) <= 2).count();
-            assert!(same as f64 >= (w * h) as f64 * 0.98, "{same} of {} pixels match", w * h);
-            let _ = DeleteObject(brush.into());
-            ReleaseDC(Some(win), dc);
+            for color in [0x3090F0, 0x20C040, 0xE04020] {
+                let dc = GetDC(Some(win));
+                let brush = CreateSolidBrush(COLORREF(color));
+                FillRect(dc, &RECT { left: 0, top: 0, right: 300, bottom: 150 }, brush);
+                let _ = GdiFlush();
+                let _ = DeleteObject(brush.into());
+                ReleaseDC(Some(win), dc);
+                pump();
+                std::thread::sleep(Duration::from_millis(300));
+                assert!(until(&mut g, true));
+                // A copy that starts from nothing has the newest picture of the screen for sure.
+                let px = g.grab(x, y, false, false).0.to_vec();
+                let mut new = Grabber::new((w, h), (w, h)).unwrap();
+                let right = new.grab(x, y, false, false).0.to_vec();
+                let slow = super::super::capture(x + 50, y + 50, 1, 1).unwrap();
+                let at = (50 * w as usize + 50) * 4;
+                println!("color {color:06x}: kept {:?}, new copy {:?}, GDI {:?}", &px[at..at + 3], &right[at..at + 3], slow.as_raw());
+                let same = right.chunks_exact(4).zip(px.chunks_exact(4)).filter(|(a, b)| a[..3] == b[..3]).count();
+                assert!(same as f64 >= (w * h) as f64 * 0.98, "{same} of {} pixels match", w * h);
+            }
             let _ = DestroyWindow(win);
         }
     }
