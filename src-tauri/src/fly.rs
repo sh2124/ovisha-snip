@@ -118,19 +118,25 @@ pub fn qr(img: &RgbaImage) -> Option<String> {
     if img.width().min(img.height()) < 21 {
         return None;
     }
-    // Small codes are read better when enlarged, and very large pictures take too long.
-    for k in [1600.0 / side as f32, 1.0, 2.0] {
-        if k > 1.0 && side > 900 || k * side as f32 > 4200.0 {
-            continue;
-        }
-        let g = image::imageops::grayscale(img);
-        let g = if k == 1.0 { g } else { image::imageops::resize(&g, ((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1), image::imageops::FilterType::Triangle) };
+    let gray = image::imageops::grayscale(img);
+    let look = |k: f32| {
+        let larger;
+        let g = if k == 1.0 { &gray } else {
+            larger = image::imageops::resize(&gray, ((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1), image::imageops::FilterType::Triangle);
+            &larger
+        };
         let mut p = rqrr::PreparedImage::prepare_from_greyscale(g.width() as usize, g.height() as usize, |x, y| g.get_pixel(x as u32, y as u32).0[0]);
-        if let Some(t) = p.detect_grids().into_iter().find_map(|q| q.decode().ok()).map(|d| d.1).filter(|t| !t.trim().is_empty()) {
-            return Some(t);
-        }
-    }
-    None
+        let text = p.detect_grids().into_iter().find_map(|q| q.decode().ok()).map(|d| d.1).filter(|t| !t.trim().is_empty());
+        text
+    };
+    // Small codes are read better when enlarged, and very large pictures take too long.
+    let sizes: Vec<f32> = [1600.0 / side as f32, 1.0, 2.0].into_iter().filter(|k| !(*k > 1.0 && side > 900 || k * side as f32 > 4200.0)).collect();
+    // All sizes at the same time, because most pictures have no code and then every size is tried.
+    std::thread::scope(|s| {
+        let all: Vec<_> = sizes.iter().map(|&k| { let look = &look; s.spawn(move || look(k)) }).collect();
+        // All are waited for, and the first size that has one counts.
+        all.into_iter().map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>().into_iter().flatten().next()
+    })
 }
 
 /// Only ordinary web addresses are ever opened.

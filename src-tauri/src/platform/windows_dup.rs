@@ -85,9 +85,10 @@ impl Dup {
         x >= s.0 && y >= s.1 && x + self.size.0 as i32 <= s.0 + s.2 && y + self.size.1 as i32 <= s.1 + s.3
     }
 
-    /// Writes blue, green, red, unused for each pixel of the area into `out`.
+    /// Takes the newest picture of the screen. Answers whether it is a new one.
     /// An error means the copy has to be made again (the screen changed, or the desktop switched).
-    pub fn grab(&mut self, x: i32, y: i32, out: &mut [u8]) -> R<()> {
+    pub fn look(&mut self) -> R<bool> {
+        let mut news = false;
         unsafe {
             if self.held {
                 let _ = self.dup.ReleaseFrame();
@@ -103,6 +104,7 @@ impl Dup {
                         if let Some(t) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
                             self.ctx.CopyResource(&self.last, &t);
                             self.ready = true;
+                            news = true;
                         }
                     }
                 }
@@ -112,6 +114,13 @@ impl Dup {
             if !self.ready {
                 return Err("No picture from the screen yet".into());
             }
+        }
+        Ok(news)
+    }
+
+    /// Writes blue, green, red, unused for each pixel of the area into `out`, from the picture that `look` took.
+    pub fn read(&mut self, x: i32, y: i32, out: &mut [u8]) -> R<()> {
+        unsafe {
             let (w, h) = self.size;
             let (l, t) = ((x - self.screen.0) as u32, (y - self.screen.1) as u32);
             let b = D3D11_BOX { left: l, top: t, front: 0, right: l + w, bottom: t + h, back: 1 };
@@ -154,11 +163,13 @@ mod tests {
         };
         let mut px = vec![0u8; (w * h * 4) as usize];
         let t = std::time::Instant::now();
-        d.grab(x, y, &mut px).unwrap();
+        d.look().unwrap();
+        d.read(x, y, &mut px).unwrap();
         let first = t.elapsed();
         let t = std::time::Instant::now();
         for _ in 0..30 {
-            d.grab(x, y, &mut px).unwrap();
+            d.look().unwrap();
+            d.read(x, y, &mut px).unwrap();
         }
         println!("quick copy: first {first:?}, then {:?} each", t.elapsed() / 30);
         let slow = super::super::capture(x, y, w, h).unwrap();

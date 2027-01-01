@@ -11,6 +11,8 @@ import { real, textOf, type Word } from './words'
 const BUILT_IN: Record<string, string> = { eng, hin, mar }
 let ready: { key: string; worker: Promise<Worker> } | null = null
 let rest = 0
+/** Pictures that are being read right now */
+let busy = 0
 
 function close() {
   ready?.worker.then((w) => w.terminate(), () => {})
@@ -49,11 +51,11 @@ async function lines(img: HTMLImageElement | ImageBitmap): Promise<Word[][]> {
   return real((data.blocks ?? []).flatMap((b) => b.paragraphs).flatMap((p) => p.lines).map((l) => l.words.map((x) => ({ text: x.text, sure: x.confidence, x: x.bbox.x0 / up, y: x.bbox.y0 / up, w: (x.bbox.x1 - x.bbox.x0) / up, h: (x.bbox.y1 - x.bbox.y0) / up }))))
 }
 
-/** Lines of words, with their places in the picture. */
-export async function read(img: HTMLImageElement | ImageBitmap) {
-  clearTimeout(rest)
+/** Lines of words, with their places in the picture. `keep` is how long the reader stays ready for the next one. */
+export async function read(img: HTMLImageElement | ImageBitmap, keep = 120000) {
+  clearTimeout(rest); busy++
   // The reader needs a lot of memory, so it goes away when nobody uses it.
-  try { return await lines(img) } finally { rest = window.setTimeout(close, 120000) }
+  try { return await lines(img) } finally { clearTimeout(rest); if (!--busy) rest = window.setTimeout(close, keep) }
 }
 
 /** "Copy text" from the screen: the Rust side has the picture and wants the text. */
@@ -73,8 +75,10 @@ export async function readNew() {
     for (let id; (id = await call<number | null>('next_unread')) != null;) {
       let text = ''
       // With what was covered or blurred in mark up, because that should not be found.
-      try { text = textOf(await read(await load(pic(`item/${id}/view`)))) } catch (e) { if (String(e).includes('reader') || String(e).startsWith('A language')) return; console.error('read', e) }
+      try { text = textOf(await read(await load(pic(`item/${id}/view`)), 10000)) } catch (e) { if (String(e).includes('reader') || String(e).startsWith('A language')) return; console.error('read', e) }
       await call('set_found', { id, text })
+      // Nobody waits for this, so the processor gets a rest between two pictures.
+      await new Promise((ok) => setTimeout(ok, 1500))
     }
   } catch (e) { console.error('read', e) } finally { looking = false }
 }

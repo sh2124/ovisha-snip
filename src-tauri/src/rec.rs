@@ -30,30 +30,44 @@ const CAM_CODE: f64 = 330.0;
 const KEYS: (f64, f64) = (360.0, 72.0);
 const SCRIPT: (f64, f64) = (440.0, 250.0);
 
-/// The control island at the top of the screen. Windows leaves it out of every capture, so it is never in a video or a snip.
-pub fn windows(app: &AppHandle) -> tauri::Result<()> {
-    let (w, h) = *ISLAND.lock().unwrap();
-    window(app, "rec", "Ovisha Snip recording").inner_size(w, h).min_inner_size(10.0, 10.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
-    Ok(())
+/// Makes the control island while the person still chooses what to record, so that it is there in time.
+pub fn warm(app: &AppHandle) {
+    if app.get_webview_window("rec").is_none() {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            // The capture screen opens first.
+            std::thread::sleep(Duration::from_millis(500));
+            extra(&app, "rec");
+        });
+    }
 }
 
-/// `cam`, `ink` and `keys` are made when a recording first needs them, so that the app starts quickly.
-/// They are part of the video, so they are not protected from it.
+/// These are made when a recording first needs them, so that the app starts quickly and stays small.
+/// `cam`, `ink` and `keys` are part of the video, so they are not protected from it.
+/// Never on the main thread, which has to make the window.
 fn extra(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
+    // One at a time: two threads may want the same window.
+    static MAKING: Mutex<()> = Mutex::new(());
+    let _one = MAKING.lock().unwrap();
     if let Some(w) = app.get_webview_window(label) {
         return Some(w);
     }
-    let title = format!("Ovisha Snip {}", match label { "cam" => "camera", "ink" => "drawing", "script" => "teleprompter", _ => "keys" });
+    let title = format!("Ovisha Snip {}", match label { "cam" => "camera", "ink" => "drawing", "script" => "teleprompter", "rec" => "recording", _ => "keys" });
     if label == "script" {
         // Typed into, so it can take the keyboard. Like the island, it is never in the video.
         return window(app, label, &title).inner_size(SCRIPT.0, SCRIPT.1).min_inner_size(260.0, 140.0).decorations(false).resizable(true).skip_taskbar(true).always_on_top(true).shadow(true).focused(false).content_protected(true).build().ok();
+    }
+    if label == "rec" {
+        // The control island at the top of the screen. Windows leaves it out of every capture, so it is never in a video or a snip.
+        let (w, h) = *ISLAND.lock().unwrap();
+        return window(app, label, &title).inner_size(w, h).min_inner_size(10.0, 10.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build().ok();
     }
     window(app, label, &title).inner_size(100.0, 100.0).min_inner_size(10.0, 10.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).build().ok()
 }
 
 /// At the top in the middle of the screen with the recording, like a notch.
 fn place_island(app: &AppHandle, t: &Target) {
-    let Some(w) = app.get_webview_window("rec") else { return };
+    let Some(w) = extra(app, "rec") else { return };
     let (mx, my) = (t.x + t.w as i32 / 2, t.y + t.h as i32 / 2);
     let Some(m) = app.monitor_from_point(mx as f64, my as f64).ok().flatten().or_else(|| app.primary_monitor().ok().flatten()) else { return };
     let (area, k) = (m.work_area(), m.scale_factor());
@@ -545,7 +559,7 @@ fn run(app: &AppHandle, target: &Target, control: &Control) -> R<i64> {
         let (app, limit) = (app.clone(), set.limit);
         std::thread::spawn(move || {
             let a = app.state::<App>();
-            if a.store.lock().unwrap().add_picture("snip", &img, limit).is_ok() {
+            if Store::add_picture(&a.store, "snip", &img, limit).is_ok() {
                 if let Some(r) = a.rec.lock().unwrap().as_mut() {
                     r.frames += 1;
                 }
@@ -706,7 +720,7 @@ pub fn add_frame(app: AppHandle, req: tauri::ipc::Request<'_>) -> R<i64> {
     let a = app.state::<App>();
     a.put(Content::Picture(img.clone()))?;
     let limit = a.settings().limit;
-    let id = a.store.lock().unwrap().add_picture("snip", &img, limit)?;
+    let id = Store::add_picture(&a.store, "snip", &img, limit)?;
     a.current.store(id, SeqCst);
     changed(&app);
     Ok(id)

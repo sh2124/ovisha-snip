@@ -1,8 +1,9 @@
-# Runs every test on Windows and builds a test installer, for each push to a version branch.
+# Runs every test on Windows, builds a test installer and measures how quick it is, for each push to a version branch and each pull request.
 name: Test
 on:
   push:
     branches: ['v*']
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -35,3 +36,7 @@ jobs:
           name: installer
           path: src-tauri/target/release/bundle/nsis/*setup.exe
           retention-days: 14
+      - name: Measure the speed
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./scripts/measure.ps1 (Resolve-Path src-tauri/target/release/ovisha-snip.exe)

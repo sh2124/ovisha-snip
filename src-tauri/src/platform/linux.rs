@@ -36,6 +36,11 @@ pub fn windows() -> Vec<WinRect> {
 pub fn running_apps() -> Vec<String> {
     vec!["chrome.exe".into(), "notepad.exe".into()]
 }
+/// Whether the system leaves this window out of every picture of the screen.
+pub fn left_out(_: &tauri::WebviewWindow) -> bool {
+    false
+}
+
 pub fn clip_seq() -> u64 {
     0
 }

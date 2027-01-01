@@ -96,12 +96,14 @@ struct Spent {
     frames: u64,
     /// Frames that came later than their time, so the one before was shown longer
     late: u64,
+    /// Frames that were the same as the one before, so that nothing had to be worked out again
+    same: u64,
 }
 
 impl Spent {
     fn report(&self, total: Duration, w: u32, h: u32) -> String {
         let avg = |d: Duration| format!("{:.1} ms", d.as_secs_f64() * 1000.0 / self.frames.max(1) as f64);
-        format!("{w}x{h}, {} frames, {} late; per frame: copy {}, zoom {}, colours {}, encoder {}; {:.1} s", self.frames, self.late, avg(self.grab), avg(self.zoom), avg(self.convert), avg(self.encode), total.as_secs_f64())
+        format!("{w}x{h}, {} frames, {} late, {} without a change; per frame: copy {}, zoom {}, colours {}, encoder {}; {:.1} s", self.frames, self.late, self.same, avg(self.grab), avg(self.zoom), avg(self.convert), avg(self.encode), total.as_secs_f64())
     }
 }
 
@@ -129,6 +131,8 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
     let (mut zoom, mut held, mut large, mut clean) = (crate::zoom::Zoom::default(), false, vec![], Vec::<u8>::new());
     let (mut nv12, mut first, mut last) = (vec![], None, None::<i64>);
     let (mut x, mut y) = (t.x, t.y);
+    // The last frame was made from an enlarged picture
+    let mut near = false;
     let mut samples = 0i64;
     let mut paused = Duration::ZERO;
     let mut spent = Spent::default();
@@ -167,8 +171,9 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         let took = Instant::now();
         // Asked before the grab, which also looks at the button.
         let mouse = if o.zoom { platform::mouse() } else { None };
-        let px = grab.grab(x, y, o.pointer, o.clicks);
-        let mut px = px;
+        let (mut px, mut same) = grab.grab(x, y, o.pointer, o.clicks);
+        same &= !near && !nv12.is_empty();
+        near = false;
         spent.grab += took.elapsed();
         let took = Instant::now();
         if o.zoom {
@@ -196,11 +201,17 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
                     crate::zoom::keep(px, &mut large, w as usize, h as usize, p);
                 }
                 px = &large;
+                (near, same) = (true, false);
             }
         }
         spent.zoom += took.elapsed();
         let took = Instant::now();
-        to_nv12(px, w as usize, h as usize, &mut nv12);
+        // On a still screen the colours are right already. The video gets a frame all the same.
+        if same {
+            spent.same += 1;
+        } else {
+            to_nv12(px, w as usize, h as usize, &mut nv12);
+        }
         spent.convert += took.elapsed();
         if first.is_none() {
             first = Some(to_image(px, w, h));
