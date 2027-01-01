@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -40,3 +44,16 @@ jobs:
         shell: pwsh
         timeout-minutes: 6
         run: ./scripts/measure.ps1 (Resolve-Path src-tauri/target/release/ovisha-snip.exe)
+      - name: Get the version before
+        uses: actions/download-artifact@v4
+        with:
+          name: installer
+          path: before
+          run-id: 50458447288
+          github-token: ${{ github.token }}
+      - name: Measure the version before
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          7z x (Get-Item before/*.exe).FullName -obefore/app -y | Out-Null
+          ./scripts/measure.ps1 (Get-ChildItem before/app -Recurse -Filter ovisha-snip.exe)[0].FullName 'before'
