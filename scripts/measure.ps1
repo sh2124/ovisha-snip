@@ -24,7 +24,14 @@ function Middle($l) { $s = @($l | Sort-Object); [math]::Round($s[[math]::Floor($
 function Do-It($what) { Start-Process $Exe '--do', $what }
 
 # One plain color behind everything, to see whether our own windows end up in a snip
-$plain = Start-Process pwsh -PassThru -WindowStyle Hidden '-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = "None"; $f.WindowState = "Maximized"; $f.BackColor = "SteelBlue"; $f.TopMost = $true; $f.Text = "plain"; [Windows.Forms.Application]::Run($f)'
+$file = Join-Path ([IO.Path]::GetTempPath()) 'plain.ps1'
+@'
+Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object Windows.Forms.Form
+$f.FormBorderStyle = 'None'; $f.WindowState = 'Maximized'; $f.BackColor = 'SteelBlue'; $f.TopMost = $true; $f.Text = 'plain'
+[Windows.Forms.Application]::Run($f)
+'@ | Set-Content $file
+$plain = Start-Process pwsh -PassThru '-NoProfile', '-File', $file
 if ([Win]::Wait('plain', $true, (Clock), 20000) -lt 0) { throw 'The plain window did not open' }
 
 $starts = foreach ($i in 1..3) {

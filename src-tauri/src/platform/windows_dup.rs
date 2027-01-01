@@ -24,7 +24,6 @@ pub struct Dup {
     screen: (i32, i32, i32, i32),
     size: (u32, u32),
     ready: bool,
-    held: bool,
 }
 
 /// The screen that holds the whole area, if one does.
@@ -75,7 +74,7 @@ impl Dup {
             };
             let last = tex(screen.2 as u32, screen.3 as u32, false)?;
             let stage = tex(w, h, true)?;
-            Ok(Self { ctx, dup, last, stage, screen, size: (w, h), ready: false, held: false })
+            Ok(Self { ctx, dup, last, stage, screen, size: (w, h), ready: false })
         }
     }
 
@@ -90,16 +89,11 @@ impl Dup {
     pub fn look(&mut self) -> R<bool> {
         let mut news = false;
         unsafe {
-            if self.held {
-                let _ = self.dup.ReleaseFrame();
-                self.held = false;
-            }
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
             // Waits only for the very first picture. After that, no news means the screen did not change.
             match self.dup.AcquireNextFrame(if self.ready { 0 } else { 500 }, &mut info, &mut res) {
                 Ok(()) => {
-                    self.held = true;
                     if info.LastPresentTime != 0 || !self.ready {
                         if let Some(t) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
                             self.ctx.CopyResource(&self.last, &t);
@@ -107,6 +101,9 @@ impl Dup {
                             news = true;
                         }
                     }
+                    // Given back at once. Windows only gets the next change ready after that, so a frame that is kept
+                    // until the next look hides what changed in between.
+                    let _ = self.dup.ReleaseFrame();
                 }
                 Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
                 Err(e) => return Err(why("The screen changed")(e)),
@@ -139,16 +136,6 @@ impl Dup {
     }
 }
 
-impl Drop for Dup {
-    fn drop(&mut self) {
-        if self.held {
-            unsafe {
-                let _ = self.dup.ReleaseFrame();
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,65 +164,5 @@ mod tests {
         println!("{same} of {} pixels match", w * h);
         assert!(same as f64 >= (w * h) as f64 * 0.98);
         assert!(!d.fits(-100000, 0));
-    }
-
-    /// Temporary: what Windows says after a change, for different ways of asking.
-    #[test]
-    fn aa_look_closer() {
-        use windows::core::w;
-        use windows::Win32::Foundation::*;
-        use windows::Win32::Graphics::Gdi::*;
-        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        unsafe {
-            let m = GetModuleHandleW(None).unwrap();
-            let win = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("STATIC"), w!("closer"), WS_POPUP | WS_VISIBLE, 200, 200, 300, 150, None, None, Some(m.into()), None).unwrap();
-            let fill = |c: u32| {
-                let dc = GetDC(Some(win));
-                let b = CreateSolidBrush(COLORREF(c));
-                FillRect(dc, &RECT { left: 0, top: 0, right: 300, bottom: 150 }, b);
-                let _ = GdiFlush();
-                let _ = DeleteObject(b.into());
-                ReleaseDC(Some(win), dc);
-                let mut g = MSG::default();
-                while PeekMessageW(&mut g, None, 0, 0, PM_REMOVE).as_bool() {
-                    DispatchMessageW(&g);
-                }
-            };
-            for (name, wait, pause) in [("0 ms, every 5", 0u32, 5u64), ("0 ms, every 33", 0, 33), ("1 ms, every 5", 1, 5), ("20 ms, every 5", 20, 5), ("20 ms, every 33", 20, 33)] {
-                let Ok(mut d) = Dup::new(200, 200, 300, 150) else { return println!("no quick copy") };
-                let mut px = vec![0u8; 300 * 150 * 4];
-                d.look().unwrap();
-                for (n, c) in [0x112233u32, 0x445566, 0x778899].into_iter().enumerate() {
-                    fill(c);
-                    let t = std::time::Instant::now();
-                    let mut log = String::new();
-                    while t.elapsed().as_millis() < 400 {
-                        if d.held {
-                            let _ = d.dup.ReleaseFrame();
-                            d.held = false;
-                        }
-                        let (mut info, mut res) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
-                        match d.dup.AcquireNextFrame(wait, &mut info, &mut res) {
-                            Ok(()) => {
-                                d.held = true;
-                                let tex = res.and_then(|r: IDXGIResource| r.cast::<ID3D11Texture2D>().ok());
-                                let has = tex.is_some();
-                                if let Some(x) = tex {
-                                    d.ctx.CopyResource(&d.last, &x);
-                                }
-                                d.read(200, 200, &mut px).unwrap();
-                                log += &format!(" [{} ms present {} mouse {} frames {} meta {} tex {has} px {:02x}{:02x}{:02x}]", t.elapsed().as_millis(), info.LastPresentTime != 0, info.LastMouseUpdateTime != 0, info.AccumulatedFrames, info.TotalMetadataBufferSize, px[0], px[1], px[2]);
-                            }
-                            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
-                            Err(e) => log += &format!(" [{:#x}]", e.code().0),
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(pause));
-                    }
-                    println!("CLOSER {name} #{n} {c:06x}:{log}");
-                }
-            }
-            let _ = DestroyWindow(win);
-        }
     }
 }

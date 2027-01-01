@@ -592,7 +592,12 @@ mod tests {
                 let _ = DeleteObject(brush.into());
                 ReleaseDC(Some(win), dc);
                 pump();
-                std::thread::sleep(Duration::from_millis(300));
+                // As in a recording that goes on: a look for each frame, and the change is there soon.
+                std::thread::sleep(Duration::from_millis(200));
+                for _ in 0..3 {
+                    g.grab(x, y, false, false);
+                    std::thread::sleep(Duration::from_millis(33));
+                }
                 assert!(until(&mut g, true));
                 // A copy that starts from nothing has the newest picture of the screen for sure.
                 let px = g.grab(x, y, false, false).0.to_vec();
