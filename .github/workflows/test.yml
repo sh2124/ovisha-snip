@@ -6,10 +6,6 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
-  actions: read
-
 jobs:
   windows:
     runs-on: windows-latest
@@ -34,7 +30,6 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release -- --nocapture --test-threads 1
       - name: Build the installer
-        if: ${{ !cancelled() }}
         run: npx tauri build
       - uses: actions/upload-artifact@v4
         with:
@@ -42,22 +37,6 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*setup.exe
           retention-days: 14
       - name: Measure the speed
-        if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 6
         run: ./scripts/measure.ps1 (Resolve-Path src-tauri/target/release/ovisha-snip.exe)
-      - name: Get the version before
-        if: ${{ !cancelled() }}
-        uses: actions/download-artifact@v4
-        with:
-          name: installer
-          path: before
-          run-id: 50458447288
-          github-token: ${{ github.token }}
-      - name: Measure the version before
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        timeout-minutes: 6
-        run: |
-          7z x (Get-Item before/*.exe).FullName -obefore/app -y | Out-Null
-          ./scripts/measure.ps1 (Get-ChildItem before/app -Recurse -Filter ovisha-snip.exe)[0].FullName 'before'

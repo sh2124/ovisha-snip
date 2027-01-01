@@ -78,7 +78,7 @@ $report = @"
 | Recording a still screen, part of one core | $work % (island after $([math]::Round($island)) ms) |
 "@
 $report; if ($env:GITHUB_STEP_SUMMARY) { $report >> $env:GITHUB_STEP_SUMMARY }
-Get-Content "$data\timing.log" -ErrorAction SilentlyContinue | Select-Object -Last 140
+Get-Content "$data\timing.log" -ErrorAction SilentlyContinue | Select-Object -Last 40
 Start-Process $Exe '--quit'; $app.WaitForExit(20000) | Out-Null
 Stop-Process -Id $plain.Id -Force
 if (($dirty | Measure-Object -Sum).Sum -gt 0) { throw 'Our own windows are in the snip' }

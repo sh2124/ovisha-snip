@@ -446,29 +446,24 @@ fn begin(app: &AppHandle, mode: &str, delay: u64) {
 
 fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
     rec::drawing_off(app);
-    let since = Instant::now();
     // Windows leaves most of our own windows out of every picture, so only the others need time to go away.
-    // That is asked while the window is still open.
-    let away = |label: &str| {
-        let Some(w) = app.get_webview_window(label).filter(|w| w.is_visible().unwrap_or(false)) else { return false };
-        let out = platform::left_out(&w);
-        hide(app, label);
-        timing::note("DIAG hide", since.elapsed(), &format!("{label} before {out} after {}", platform::left_out(&w)));
-        !out
-    };
-    let mut wait = away("panel") | away("float") | away("fly");
+    // This must be asked before hiding: Windows forgets it for as long as a window is hidden.
+    let seen = |label: &str| app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false) && !platform::left_out(&w));
+    let mut wait = seen("panel") | seen("float") | seen("fly");
+    hide(app, "panel");
+    hide(app, "float");
     fly::stop(app);
     for left in (1..=delay).rev() {
         toast(app, Toast { title: "Get your screen ready".into(), body: "Open the menu or window you need.".into(), count: Some(left), ..Default::default() }, 20);
         std::thread::sleep(Duration::from_secs(1));
     }
     a.toast_no.fetch_add(1, SeqCst);
-    wait |= away("toast");
+    wait |= seen("toast");
+    hide(app, "toast");
     if wait {
         // Let Windows finish removing our own windows from the screen.
         std::thread::sleep(Duration::from_millis(180));
     }
-    timing::note("DIAG cleared", since.elapsed(), &format!("waited {wait}"));
     let monitors = app.available_monitors().map_err(s)?;
     let here = cursor_monitor(app).map(|m| *m.position());
     let mut shots = vec![];
@@ -478,7 +473,6 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
         shots.push((p.x, p.y, Arc::new(platform::capture(p.x, p.y, z.width, z.height)?)));
     }
     timing::note("freezing the screens", took.elapsed(), &format!("{} screens", shots.len()));
-    timing::note("DIAG frozen at", since.elapsed(), &chrono::Local::now().format("%S%.3f").to_string());
     if shots.is_empty() {
         return Err("No screen was found".into());
     }
@@ -599,7 +593,6 @@ fn overlay_ready(app: AppHandle, win: WebviewWindow, index: usize, token: u64, a
         Some(x) if x.token == token => x.active == index,
         _ => return,
     };
-    timing::note("DIAG overlay ready", Duration::ZERO, &chrono::Local::now().format("%S%.3f").to_string());
     let _ = win.show();
     if let Some(m) = app.available_monitors().ok().and_then(|m| m.into_iter().nth(index)) {
         let _ = win.set_position(*m.position());
