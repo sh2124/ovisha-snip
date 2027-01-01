@@ -4,6 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Everything a shortcut can do, with its first shortcut. An empty one means no shortcut.
 pub const ACTIONS: [(&str, &str); 15] = [
@@ -293,14 +294,28 @@ impl Store {
         Ok(id)
     }
 
-    pub fn add_picture(&self, kind: &str, img: &RgbaImage, limit: u32) -> R<i64> {
-        self.db.execute("INSERT INTO items(kind,w,h,created,deleted) VALUES(?1,?2,?3,?4,1)", params![kind, img.width(), img.height(), Self::now()]).map_err(s)?;
-        let id = self.db.last_insert_rowid();
-        img.save(self.file(id, "orig")).map_err(s)?;
-        self.thumb(id, img)?;
+    /// For a store that other threads also use. It is free while the files are written, which takes most of the time.
+    pub fn add_picture(shared: &Mutex<Self>, kind: &str, img: &RgbaImage, limit: u32) -> R<i64> {
+        let (id, orig, small) = {
+            let st = shared.lock().unwrap();
+            // 2, as for a video that is not finished: Undo and a removal leave it alone.
+            st.db.execute("INSERT INTO items(kind,w,h,created,deleted) VALUES(?1,?2,?3,?4,2)", params![kind, img.width(), img.height(), Self::now()]).map_err(s)?;
+            let id = st.db.last_insert_rowid();
+            (id, st.file(id, "orig"), st.file(id, "thumb"))
+        };
+        let saved = std::thread::scope(|t| {
+            let small = t.spawn(|| save_thumb(img, &small));
+            let orig = img.save(orig).map_err(s);
+            orig.and(small.join().unwrap_or_else(|_| Err("The small picture could not be made".into())))
+        });
+        let st = shared.lock().unwrap();
+        if let Err(e) = saved {
+            let _ = st.drop_where(&format!("id={id}"));
+            return Err(e);
+        }
         // Shown only once its files are complete.
-        self.db.execute("UPDATE items SET deleted=0 WHERE id=?1", [id]).map_err(s)?;
-        self.prune(limit)?;
+        st.db.execute("UPDATE items SET deleted=0 WHERE id=?1", [id]).map_err(s)?;
+        st.prune(limit)?;
         Ok(id)
     }
 
@@ -369,9 +384,7 @@ impl Store {
     }
 
     fn thumb(&self, id: i64, img: &RgbaImage) -> R<()> {
-        let k = (704.0 / img.width() as f32).min(280.0 / img.height() as f32).min(1.0);
-        let (w, h) = (((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1));
-        image::imageops::thumbnail(img, w, h).save(self.file(id, "thumb")).map_err(s)
+        save_thumb(img, &self.file(id, "thumb"))
     }
 
     /// The picture to copy or show: with mark-up when there is any.
@@ -512,6 +525,12 @@ impl Store {
     }
 }
 
+fn save_thumb(img: &RgbaImage, to: &Path) -> R<()> {
+    let k = (704.0 / img.width() as f32).min(280.0 / img.height() as f32).min(1.0);
+    let (w, h) = (((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1));
+    image::imageops::thumbnail(img, w, h).save(to).map_err(s)
+}
+
 /// Reads saved settings. Version 0.1 had three separate shortcuts, and later versions may add actions.
 fn read_settings(json: &str) -> Option<Settings> {
     let old: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -549,6 +568,50 @@ mod tests {
         (d, s)
     }
 
+    fn with_picture(s: Store, img: &RgbaImage) -> (Store, i64) {
+        let s = Mutex::new(s);
+        let id = Store::add_picture(&s, "snip", img, 50).unwrap();
+        (s.into_inner().unwrap(), id)
+    }
+
+    /// The history stays usable while a picture is written, and what others do then does not touch the picture.
+    #[test]
+    fn saving_a_picture_does_not_block_the_history() {
+        let (_d, s) = open();
+        let s = Mutex::new(s);
+        let img = RgbaImage::from_fn(2400, 1600, |x, y| image::Rgba([x as u8, (x * y) as u8, y as u8, 255]));
+        let mut between = 0;
+        let id = std::thread::scope(|t| {
+            let saving = t.spawn(|| Store::add_picture(&s, "snip", &img, 2000).unwrap());
+            while !saving.is_finished() {
+                let st = s.lock().unwrap();
+                let gone = st.add_text("text", &between.to_string(), 2000).unwrap();
+                st.remove(&[gone]).unwrap();
+                st.undo().unwrap();
+                assert!(st.list().unwrap().iter().all(|i| i.kind == "text" || st.file(i.id, "thumb").exists()));
+                drop(st);
+                between += 1;
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            saving.join().unwrap()
+        });
+        assert!(between > 1);
+        let st = s.lock().unwrap();
+        assert_eq!(st.picture(id).unwrap(), img);
+        assert!(st.list().unwrap().iter().any(|i| i.id == id));
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_saved_leaves_nothing() {
+        let (d, s) = open();
+        std::fs::remove_dir_all(d.path().join("captures")).unwrap();
+        let s = Mutex::new(s);
+        assert!(Store::add_picture(&s, "snip", &RgbaImage::new(9, 9), 50).is_err());
+        let st = s.lock().unwrap();
+        st.undo().unwrap();
+        assert!(st.list().unwrap().is_empty());
+    }
+
     #[test]
     fn same_text_moves_to_top() {
         let (_d, s) = open();
@@ -565,9 +628,11 @@ mod tests {
     fn limit_keeps_pinned_and_deletes_files() {
         let (_d, s) = open();
         let img = RgbaImage::from_pixel(30, 20, image::Rgba([9, 8, 7, 255]));
-        let first = s.add_picture("snip", &img, 2).unwrap();
-        s.pin(first, true).unwrap();
-        let second = s.add_picture("snip", &img, 2).unwrap();
+        let s = Mutex::new(s);
+        let first = Store::add_picture(&s, "snip", &img, 2).unwrap();
+        s.lock().unwrap().pin(first, true).unwrap();
+        let second = Store::add_picture(&s, "snip", &img, 2).unwrap();
+        let s = s.into_inner().unwrap();
         for i in 0..3 {
             s.add_text("text", &i.to_string(), 2).unwrap();
         }
@@ -597,7 +662,7 @@ mod tests {
     fn markup_keeps_the_original() {
         let (_d, s) = open();
         let img = RgbaImage::from_pixel(30, 20, image::Rgba([9, 8, 7, 255]));
-        let id = s.add_picture("snip", &img, 50).unwrap();
+        let (s, id) = with_picture(s, &img);
         let view = RgbaImage::from_pixel(10, 10, image::Rgba([200, 0, 0, 255]));
         s.save_markup(id, "{}", &view).unwrap();
         assert_eq!(s.picture(id).unwrap(), view);
@@ -623,7 +688,7 @@ mod tests {
     fn guides_keep_their_pictures() {
         let (d, s) = open();
         let img = RgbaImage::from_pixel(30, 20, image::Rgba([9, 8, 7, 255]));
-        let a = s.add_picture("snip", &img, 50).unwrap();
+        let (s, a) = with_picture(s, &img);
         let (used, spare) = (s.copy_to_guide(a).unwrap().id, s.copy_to_guide(a).unwrap().id);
         let g = s.add_guide().unwrap();
         s.save_guide(g, "मार्गदर्शक", "", &[Step { title: "One".into(), text: String::new(), item: Some(used) }]).unwrap();

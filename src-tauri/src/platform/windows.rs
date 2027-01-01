@@ -129,6 +129,12 @@ pub fn running_apps() -> Vec<String> {
     v
 }
 
+/// Whether Windows leaves this window out of every picture of the screen. Windows 10 does that since 2020.
+pub fn left_out(w: &tauri::WebviewWindow) -> bool {
+    let mut how = 0u32;
+    w.hwnd().is_ok_and(|h| unsafe { GetWindowDisplayAffinity(HWND(h.0 as _), &mut how) }.is_ok()) && how == WDA_EXCLUDEFROMCAPTURE.0
+}
+
 /// Goes up by one each time any program changes the clipboard.
 pub fn clip_seq() -> u64 {
     unsafe { GetClipboardSequenceNumber() as u64 }

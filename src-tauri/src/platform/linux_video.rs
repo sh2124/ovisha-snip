@@ -37,12 +37,13 @@ impl Grabber {
     pub fn new(src: (u32, u32), out: (u32, u32)) -> R<Self> {
         Ok(Self { src, out, px: vec![0; (out.0 * out.1 * 4) as usize] })
     }
-    pub fn grab(&mut self, x: i32, y: i32, _: bool, _: bool) -> &[u8] {
+    pub fn grab(&mut self, x: i32, y: i32, _: bool, _: bool) -> (&[u8], bool) {
+        let before = self.px.clone();
         if let (Ok(i), true) = (super::capture(x, y, self.src.0, self.src.1), self.src == self.out) {
             self.px.copy_from_slice(i.as_raw());
             self.px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
         }
-        &self.px
+        (&self.px, before == self.px)
     }
 }
 

@@ -170,7 +170,6 @@ fn helper_windows(app: &AppHandle) -> tauri::Result<()> {
     window(app, "panel", "Ovisha Snip").inner_size(PANEL.0, PANEL.1).decorations(false).resizable(false).skip_taskbar(true).always_on_top(true).build()?;
     window(app, "toast", "Ovisha Snip message").inner_size(TOAST.0, TOAST.1).decorations(false).resizable(false).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
     window(app, "float", "Ovisha Snip button").inner_size(FLOAT, FLOAT).min_inner_size(20.0, 20.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
-    rec::windows(app)?;
     fly::make_window(app)?;
     overlays(app, app.available_monitors()?.len())
 }
@@ -447,14 +446,21 @@ fn begin(app: &AppHandle, mode: &str, delay: u64) {
 
 fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
     rec::drawing_off(app);
-    let mut hidden = hide(app, "panel") | hide(app, "float") | fly::stop(app);
+    // Windows leaves most of our own windows out of every picture, so only the others need time to go away.
+    // This must be asked before hiding: Windows forgets it for as long as a window is hidden.
+    let seen = |label: &str| app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false) && !platform::left_out(&w));
+    let mut wait = seen("panel") | seen("float") | seen("fly");
+    hide(app, "panel");
+    hide(app, "float");
+    fly::stop(app);
     for left in (1..=delay).rev() {
         toast(app, Toast { title: "Get your screen ready".into(), body: "Open the menu or window you need.".into(), count: Some(left), ..Default::default() }, 20);
         std::thread::sleep(Duration::from_secs(1));
     }
     a.toast_no.fetch_add(1, SeqCst);
-    hidden |= hide(app, "toast");
-    if hidden {
+    wait |= seen("toast");
+    hide(app, "toast");
+    if wait {
         // Let Windows finish removing our own windows from the screen.
         std::thread::sleep(Duration::from_millis(180));
     }
@@ -513,6 +519,9 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
             }
             let _ = app.emit_to(&label, "capture", ());
         }
+    }
+    if video {
+        rec::warm(app);
     }
     // If the capture screen never appears, do not leave the app stuck.
     let app = app.clone();
@@ -746,10 +755,12 @@ fn take_picture(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>, size: (
     // It starts to fly at once. Copying and saving happen meanwhile.
     let started = Instant::now();
     let wait = at.map_or(Duration::ZERO, |(x, y)| fly::fly(app, &cut, x, y, size.0, size.1));
+    let look = cut.clone();
+    let code = std::thread::spawn(move || fly::qr(&look));
     // Clipboard first: it should be ready to paste before anything else happens.
     a.put(Content::Picture(cut.clone()))?;
     let set = a.settings();
-    let id = if set.save_snips { Some(a.store.lock().unwrap().add_picture("snip", &cut, set.limit)?) } else { None };
+    let id = if set.save_snips { Some(Store::add_picture(&a.store, "snip", &cut, set.limit)?) } else { None };
     a.current.store(id.unwrap_or(0), SeqCst);
     *a.last_cut.lock().unwrap() = Some((cut.clone(), id, at));
     let no = a.toast_no.load(SeqCst);
@@ -761,7 +772,7 @@ fn take_picture(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>, size: (
             Err(e) => format!("The file could not be saved: {e}"),
         };
     }
-    let code = fly::qr(&cut);
+    let code = code.join().unwrap_or_default();
     std::thread::sleep(wait.saturating_sub(started.elapsed()));
     // Another message or the next capture came in the meantime.
     if a.toast_no.load(SeqCst) != no || a.session.lock().unwrap().is_some() {
@@ -867,7 +878,7 @@ fn clipboard_changed(app: &AppHandle) {
     let id = match content {
         _ if blocked => Ok(0),
         Some(Content::Text(t)) if set.save_text && !t.trim().is_empty() && t.len() <= 1_000_000 => a.store.lock().unwrap().add_text("text", &t, set.limit),
-        Some(Content::Picture(p)) if set.save_images && p.width() > 0 && p.height() > 0 => a.store.lock().unwrap().add_picture("image", &p, set.limit),
+        Some(Content::Picture(p)) if set.save_images && p.width() > 0 && p.height() > 0 => Store::add_picture(&a.store, "image", &p, set.limit),
         _ => Ok(0),
     };
     a.current.store(id.unwrap_or(0), SeqCst);
@@ -1411,4 +1422,47 @@ pub fn run() {
             api.prevent_exit();
         }
     });
+}
+
+#[cfg(test)]
+mod speed {
+    //! `cargo test --release speed -- --ignored --nocapture --test-threads 1` prints how long the work of one snip takes.
+    use super::*;
+
+    /// Looks like a real screen: flat areas, lines of small "text", and a photo-like corner.
+    fn screen(w: u32, h: u32) -> RgbaImage {
+        RgbaImage::from_fn(w, h, |x, y| {
+            let n = (x.wrapping_mul(2654435761) ^ (y / 2).wrapping_mul(40503)).wrapping_mul(2246822519) >> 24;
+            image::Rgba(if x > w * 3 / 4 && y > h / 2 { [(x / 5 + n / 16) as u8, (y / 4 + n / 20) as u8, (n / 8 + 90) as u8, 255] } else if y % 22 < 11 && x % 400 < 330 && n > 120 { [40, 42, 50, 255] } else { [246, 247, 250, 255] })
+        })
+    }
+    fn time<T>(what: &str, mut f: impl FnMut() -> T) -> T {
+        let mut all = vec![];
+        let mut r = f();
+        for _ in 0..7 {
+            let t = Instant::now();
+            r = f();
+            all.push(t.elapsed());
+        }
+        all.sort();
+        println!("{what:<44} {:>8.1} ms", all[3].as_secs_f64() * 1000.0);
+        r
+    }
+
+    #[test]
+    #[ignore = "only measures"]
+    fn work_of_one_snip() {
+        for (w, h) in [(1920, 1080), (3840, 2160)] {
+            println!("--- {w}x{h}");
+            let img = screen(w, h);
+            let d = tempfile::tempdir().unwrap();
+            let st = Mutex::new(Store::open(d.path()).unwrap());
+            time("picture for the capture screen", || shot::bmp(&img));
+            time("cut all of it", || shot::cut(&img, [0, 0, w as i32, h as i32], None));
+            time("look for a QR code", || fly::qr(&img));
+            time("save in the history", || Store::add_picture(&st, "snip", &img, 50).unwrap());
+            let st = st.into_inner().unwrap();
+            println!("file: {} KB", std::fs::metadata(st.file(st.list().unwrap()[0].id, "orig")).unwrap().len() / 1024);
+        }
+    }
 }

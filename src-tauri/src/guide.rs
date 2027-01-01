@@ -111,9 +111,9 @@ pub fn step_from(app: &AppHandle, c: &platform::Click) -> R<Step> {
     spot(&mut view, c.x as f32, c.y as f32, u);
     let shapes = json!({ "shapes": [{ "id": 1, "tool": "spot", "style": "line", "color": "#FF6A13", "w": 4.0 * u, "u": u, "text": "", "pts": [{ "x": c.x, "y": c.y }] }], "crop": null }).to_string();
     let a = app.state::<App>();
-    let st = a.store.lock().unwrap();
-    let id = st.add_picture("step", &c.img, st.settings().limit)?;
-    st.save_markup(id, &shapes, &view)?;
+    let limit = a.settings().limit;
+    let id = Store::add_picture(&a.store, "step", &c.img, limit)?;
+    a.store.lock().unwrap().save_markup(id, &shapes, &view)?;
     Ok(Step { title: words(&c.name, c.what, if c.right { "Right-click" } else { "Click" }), text: String::new(), item: Some(id) })
 }
 
