@@ -59,4 +59,11 @@ Start-Sleep 2
 Remove-AppxPackage $pkg.PackageFullName
 Check 'removes itself and its files' (-not (Get-AppxPackage $id.name) -and -not (Test-Path $files))
 Remove-Item $copy, "$Out/test.cer", $cert.PSPath, "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" -Force
+# The test that Microsoft runs on packages sent to the Store
+$kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+& $kit reset | Out-Null
+& $kit test -appxpackagepath $Msix -reportoutputpath "$Out/kit.xml" | Out-Null
+$kitSays = ([xml](Get-Content "$Out/kit.xml")).REPORT
+$kitSays.SelectNodes('//TEST') | Where-Object { $_.RESULT.InnerText -ne 'PASS' } | ForEach-Object { Write-Host "       $($_.RESULT.InnerText): $($_.NAME)$(if ($_.OPTIONAL -eq 'TRUE') { ' (optional)' })" }
+Check 'passes the Windows App Certification Kit' ($kitSays.OVERALL_RESULT -eq 'PASS')
 if ($failed) { throw "$($failed.Count) checks failed" }
