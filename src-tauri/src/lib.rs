@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use store::{Item, Settings, Store, ACTIONS};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt as _;
@@ -160,6 +161,10 @@ fn window<'a>(app: &'a AppHandle, label: &str, title: &str) -> WebviewWindowBuil
         .disable_drag_drop_handler()
         // On a Mac the first click would otherwise only bring the window to the front.
         .accept_first_mouse(true)
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Camera => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         // The last one: the camera does not need a second question inside the app, which loads only its own pages.
         // Tauri's own defaults, and: never guess that a window is covered. That guess left the capture screen unpainted.
         .additional_browser_args(&args)
@@ -1369,6 +1374,7 @@ pub fn run() {
             if args.iter().any(|x| x == "--quit") { rec::finish_and_quit(app) } else if let Some(what) = action { act(app, what) } else { act(app, "home") }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri::plugin::Builder::<_, ()>::new("camera").on_webview_ready(|w| platform::allow_camera(&w)).build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

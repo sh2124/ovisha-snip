@@ -448,6 +448,19 @@ pub fn watch_keys(stop: Arc<AtomicBool>, send: impl Fn(String) + Send + 'static)
     }
 }
 
+/// The web view has the camera switched off until it is asked for.
+pub fn allow_camera(w: &tauri::Webview) {
+    let _ = w.with_webview(|v| {
+        use webkit2gtk::{SettingsExt, WebViewExt};
+        if let Some(s) = WebViewExt::settings(&v.inner()) {
+            s.set_enable_media_stream(true);
+            s.set_enable_webrtc(true);
+            #[cfg(debug_assertions)]
+            s.set_enable_mock_capture_devices(std::env::var_os("SNIP_MOCK_CAMERA").is_some());
+        }
+    });
+}
+
 pub fn open_url(url: &str) -> Result<(), String> {
     let mut c = std::process::Command::new("xdg-open");
     // Inside an AppImage these point to our own files, which would confuse the browser.

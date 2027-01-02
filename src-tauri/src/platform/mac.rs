@@ -631,8 +631,8 @@ mod tests {
             let (px, py) = s.to_px(x, y);
             assert_eq!((near_px(&all, px, py).unwrap(), s.to_pt(px, py)), (s, (x, y)));
         }
-        // In the gap after a plain screen the nearest one counts.
-        assert_eq!(near_px(&all, 2000.0, -500.0).unwrap().id, 3);
+        // In the gap beside a plain screen the nearest one counts.
+        assert_eq!(near_px(&all, 2000.0, -1500.0).unwrap().id, 3);
     }
 
     #[test]

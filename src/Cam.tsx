@@ -34,6 +34,8 @@ export function Cam() {
     setLive(false); setLink(null); setNote('')
   }, [])
   const phone = useCallback(async () => {
+    // Many Linux systems ship their web view without it.
+    if (typeof RTCPeerConnection === 'undefined') return setNote(`The web view of this ${SYSTEM} cannot talk to a phone. Choose a camera in Settings`)
     try {
       const l = await call<Link>('phone_open')
       ip.current = l.ip
