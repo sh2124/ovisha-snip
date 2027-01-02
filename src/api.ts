@@ -55,7 +55,7 @@ export const blob = (c: HTMLCanvasElement, type = 'image/png', q?: number) => ne
 /** A short message at the bottom of a screen. */
 export type Say = (text: string, undo?: () => void) => void
 
-export type UpdateState = { stage: '' | 'checking' | 'latest' | 'ready' | 'failed'; version: string; current: string }
+export type UpdateState = { stage: '' | 'checking' | 'latest' | 'ready' | 'failed'; version: string; current: string; store: boolean }
 export function useUpdate() {
   const [u, setU] = useState<UpdateState | null>(null)
   const load = useCallback(() => { call<UpdateState>('update_state').then(setU, () => {}) }, [])

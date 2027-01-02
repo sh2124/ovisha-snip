@@ -132,7 +132,8 @@ export function SettingsView({ active }: { active: boolean }) {
           {group('After a snip or recording', <>{flag('animate', 'Fly into the floating button', 'A short animation shows that it is saved and ready to paste')}{flag('saveFile', 'Also save as a file', 'In Pictures or Videos, in the Ovisha Snip folder')}</>)}
           {group('Look', <div className="row"><div><b>Colors</b></div><div className="seg">{([['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, name]) => <button key={id} aria-pressed={set.theme === id} onClick={() => save({ theme: id })}>{name}</button>)}</div></div>)}
           {group('Windows', flag('startWithWindows', 'Start with Windows'))}
-          {update && group('Updates', <>
+          {update?.store && group('Updates', <div className="row"><div><b>Version {update.current}</b><small>The Microsoft Store keeps it up to date</small></div></div>)}
+          {update && !update.store && group('Updates', <>
             {flag('autoUpdate', 'Update by itself', 'Downloads new versions in the background')}
             <div className="row"><div><b>Version {update.current}</b>{update.stage && <small role="status">{{ checking: 'Looking for a new version', latest: 'You have the newest version', ready: `Version ${update.version} is ready`, failed: 'Could not reach the update server. Try again later.' }[update.stage]}</small>}</div>
               {update.stage === 'ready' ? <button className="pill primary" onClick={() => call('install_update').catch((e) => setFail(String(e)))}>Restart and update</button>
