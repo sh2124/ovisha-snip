@@ -272,6 +272,8 @@ pub struct Grabber {
 impl Grabber {
     /// `at` is where it starts, `src` the size on the screen, `out` the size of the pictures.
     pub fn new(at: [i32; 2], src: (u32, u32), out: (u32, u32), pointer: bool) -> R<Self> {
+        // The thread that records wakes on time, also on a busy Mac.
+        unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
         let (src, out) = ((src.0 as i32, src.1 as i32), (out.0 as i32, out.1 as i32));
         let screen = screen_at(at[0] + src.0 / 2, at[1] + src.1 / 2).ok_or("No screen was found")?;
         let stream = Stream::start(&screen, out.0 as f64 / src.0 as f64, pointer)?;

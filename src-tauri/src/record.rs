@@ -96,6 +96,9 @@ struct Spent {
     frames: u64,
     /// Frames that came later than their time, so the one before was shown longer
     late: u64,
+    /// The system woke us later than asked
+    overslept: Duration,
+    sound: Duration,
     /// Frames that were the same as the one before, so that nothing had to be worked out again
     same: u64,
 }
@@ -103,7 +106,7 @@ struct Spent {
 impl Spent {
     fn report(&self, total: Duration, w: u32, h: u32) -> String {
         let avg = |d: Duration| format!("{:.1} ms", d.as_secs_f64() * 1000.0 / self.frames.max(1) as f64);
-        format!("{w}x{h}, {} frames, {} late, {} without a change; per frame: copy {}, zoom {}, colours {}, encoder {}; {:.1} s", self.frames, self.late, self.same, avg(self.grab), avg(self.zoom), avg(self.convert), avg(self.encode), total.as_secs_f64())
+        format!("{w}x{h}, {} frames, {} late, {} without a change; per frame: copy {}, zoom {}, colours {}, encoder {}, sound {}, overslept {}; {:.1} s", self.frames, self.late, self.same, avg(self.grab), avg(self.zoom), avg(self.convert), avg(self.encode), avg(self.sound), avg(self.overslept), total.as_secs_f64())
     }
 }
 
@@ -151,7 +154,9 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         let n = (now.as_micros() as i64 * FPS as i64) / 1_000_000;
         if last.is_some_and(|l| n <= l) {
             let next = Duration::from_micros(((last.unwrap() + 1) * 1_000_000 / FPS as i64) as u64);
-            std::thread::sleep(next.saturating_sub(now).clamp(Duration::from_millis(1), Duration::from_millis(40)));
+            let (nap, slept) = (next.saturating_sub(now).clamp(Duration::from_millis(1), Duration::from_millis(40)), Instant::now());
+            std::thread::sleep(nap);
+            spent.overslept += slept.elapsed().saturating_sub(nap);
             if !c.stop.load(SeqCst) {
                 continue;
             }
@@ -228,10 +233,10 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         c.millis.store(ms, SeqCst);
         if with_sound {
             let want = (n + 1) * 48000 / FPS as i64 - samples;
-            let pcm = sound.take(want.max(0) as usize);
             let took = Instant::now();
+            let pcm = sound.take(want.max(0) as usize);
             enc.audio(&pcm, samples * SECOND / 48000)?;
-            spent.encode += took.elapsed();
+            spent.sound += took.elapsed();
             samples += want.max(0);
         }
         if closed || c.stop.load(SeqCst) {
