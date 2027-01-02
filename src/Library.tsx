@@ -1,6 +1,6 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ago, call, clock, isPic, pic, run, thumb, useEvent, useUpdate, type Folder, type Guide, type Item } from './api'
+import { memo, useCallback, useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'react'
+import { ago, call, clock, isPic, keepSame, pic, run, searchText, thumb, useEvent, useSame, useUpdate, type Folder, type Guide, type Item } from './api'
 import { Compare } from './Compare'
 import { Icon } from './Icon'
 import { dayKey, dayName, joinedBytes, LAYOUTS, type Layout } from './join'
@@ -54,6 +54,28 @@ export function NameField({ start = '', hint, done, stop }: { start?: string; hi
   )
 }
 
+type CellDo = { open: (i: Item) => void; flip: (id: number) => void; edit: (i: Item) => void; copy: (i: Item) => void; pin: (i: Item) => void; remove: (i: Item) => void; drag: (id: number, e: React.DragEvent) => void }
+/** One item in the grid. Drawn again only when something about it changes. */
+const Cell = memo(function Cell({ i, picked, now, when, open, flip, edit, copy, pin, remove, drag }: { i: Item; picked: boolean; now: boolean; when: string } & CellDo) {
+  return (
+    <article className={`cell ${picked ? 'picked' : ''}`} draggable onDragStart={(e) => drag(i.id, e)}>
+      <button className="body" aria-label={isPic(i) ? 'Open picture' : i.kind === 'video' ? 'Open video' : 'Copy text'} onClick={() => open(i)}>
+        {isPic(i) || i.kind === 'video'
+          ? <span className="face"><img src={thumb(i)} alt="" loading="lazy" draggable={false} />{i.kind === 'video' && <i className="len"><Icon name="play" size={10} fill />{clock(i.ms)}</i>}</span>
+          : i.kind === 'color' ? <span className="face" style={{ background: i.text! }} /> : <span className="face words">{i.text!.slice(0, 300)}</span>}
+        <span className="under"><small>{now ? <em>Ready to paste</em> : i.kind === 'color' ? i.text : when}{i.tags.length > 0 && <i className="tagged"> · {i.tags.join(', ')}</i>}</small></span>
+      </button>
+      <button className="pick" role="checkbox" aria-checked={picked} aria-label="Select" title="Select" onClick={() => flip(i.id)}>{picked && <Icon name="check" size={12} />}</button>
+      <div className="acts">
+        {i.kind !== 'color' && <button className="icon" aria-label="Edit" title={i.kind === 'video' ? 'Edit: cut, join, blur, speed' : i.kind === 'text' ? 'Edit the text' : 'Edit: arrows, notes, crop, blur'} onClick={() => edit(i)}><Icon name="pencil" size={15} /></button>}
+        <button className="icon" aria-label="Copy" title="Copy" onClick={() => copy(i)}><Icon name="copy" size={15} /></button>
+        <button className={i.pinned ? 'icon on' : 'icon'} aria-label={i.pinned ? 'Unpin' : 'Pin'} title={i.pinned ? 'Unpin' : 'Pin'} onClick={() => pin(i)}><Icon name="pin" size={15} fill={i.pinned} /></button>
+        <button className="icon" aria-label="Remove" title="Remove" onClick={() => remove(i)}><Icon name="trash" size={15} /></button>
+      </div>
+    </article>
+  )
+})
+
 export function Library({ active }: { active: boolean }) {
   const [items, setItems] = useState<Item[]>([])
   const [guides, setGuides] = useState<Guide[]>([])
@@ -76,7 +98,7 @@ export function Library({ active }: { active: boolean }) {
 
   const load = useCallback(async () => {
     const r = await call<{ items: Item[]; current: number; folders: Folder[] }>('list_items')
-    setItems(r.items); setCurrent(r.current); setFolders(r.folders)
+    setItems((old) => keepSame(old, r.items)); setCurrent(r.current); setFolders(r.folders)
     setPicked((p) => p.filter((id) => id < 0 || r.items.some((i) => i.id === id)))
     setPlace((p) => p?.folder && !r.folders.some((f) => f.id === p.folder) ? null : p)
   }, [])
@@ -113,10 +135,11 @@ export function Library({ active }: { active: boolean }) {
     return () => removeEventListener('keydown', f)
   }, [active, picked, remove, pair, editing, q])
 
-  const find = q.trim().toLowerCase(), has = (...t: (string | null)[]) => !find || t.some((x) => x?.toLowerCase().includes(find))
+  // Typing comes first. The results follow as soon as there is time.
+  const find = useDeferredValue(q).trim().toLowerCase(), has = (...t: (string | null)[]) => !find || t.some((x) => x?.toLowerCase().includes(find))
   const day = (t: Thing) => dayKey('created' in t ? t.created : t.changed)
   const inPlace = (t: Thing) => !place || (place.day ? day(t) === place.day : place.folder ? t.folder === place.folder : t.tags.includes(place.tag!))
-  const shown = show === 'guides' ? [] : items.filter((i) => (show === 'all' || (show === 'pictures' ? isPic(i) : show === 'videos' ? i.kind === 'video' : !isPic(i) && i.kind !== 'video')) && inPlace(i) && has(i.text, i.found, ...i.tags))
+  const shown = show === 'guides' ? [] : items.filter((i) => (show === 'all' || (show === 'pictures' ? isPic(i) : show === 'videos' ? i.kind === 'video' : !isPic(i) && i.kind !== 'video')) && inPlace(i) && (!find || searchText(i).includes(find)))
   const books = show === 'guides' || (show === 'all' && (find || place)) ? guides.filter((g) => inPlace(g) && has(g.title, ...g.tags, g.intro, ...g.steps.flatMap((s) => [s.title, s.text]))) : []
   const flip = (id: number) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
   const open = (i: Item) => {
@@ -127,7 +150,7 @@ export function Library({ active }: { active: boolean }) {
   const edit = (i: Item) => i.kind === 'text' ? setEditing({ id: i.id, text: i.text! }) : run('open_editor', { id: i.id })
   const days = (list: Thing[]) => {
     const m = new Map<string, Thing[]>()
-    for (const t of list) m.set(day(t), [...(m.get(day(t)) ?? []), t])
+    for (const t of list) { const d = day(t), l = m.get(d); if (l) l.push(t); else m.set(d, [t]) }
     return [...m].sort((a, b) => b[0].localeCompare(a[0]))
   }
   // Today stays a normal grid; earlier days become piles.
@@ -154,7 +177,13 @@ export function Library({ active }: { active: boolean }) {
       setPicked([]); say('Joined. The new picture is copied and in your library.')
     } catch (e) { say(String(e)) }
   }
-  const drag = (id: number) => (e: React.DragEvent) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(picked.includes(id) ? picked : id)) }
+  const drag = (id: number, e: React.DragEvent) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(picked.includes(id) ? picked : id)) }
+  const cellDo: CellDo = {
+    open: useSame(open), flip: useSame(flip), edit: useSame(edit), drag: useSame(drag),
+    copy: useSame((i: Item) => { ask('copy_item', { id: i.id }).then(() => say('Copied.'), () => {}) }),
+    pin: useSame((i: Item) => { ask('pin_item', { id: i.id, on: !i.pinned }).catch(() => {}) }),
+    remove: useSame((i: Item) => remove([i.id])),
+  }
   const n = shown.length + books.length
 
   return (
@@ -207,7 +236,7 @@ export function Library({ active }: { active: boolean }) {
           {books.map((g) => {
             const first = g.steps.find((s) => s.item)
             return (
-              <article key={`g${g.id}`} className={`cell ${picked.includes(-g.id) ? 'picked' : ''}`} draggable onDragStart={drag(-g.id)}>
+              <article key={`g${g.id}`} className={`cell ${picked.includes(-g.id) ? 'picked' : ''}`} draggable onDragStart={(e) => drag(-g.id, e)}>
                 <button className="body" onClick={() => run('open_guide', { id: g.id })}>
                   <span className="face">{first ? <img src={pic(`item/${first.item}/thumb?${g.changed}`)} alt="" loading="lazy" draggable={false} /> : <Icon name="guide" size={28} />}</span>
                   <span className="under"><b>{g.title || 'Untitled guide'}</b><small>{g.steps.length === 1 ? '1 step' : `${g.steps.length} steps`}, {ago(g.changed).toLowerCase()}</small></span>
@@ -220,23 +249,7 @@ export function Library({ active }: { active: boolean }) {
               </article>
             )
           })}
-          {todays.map((i) => (
-            <article key={i.id} className={`cell ${picked.includes(i.id) ? 'picked' : ''}`} draggable onDragStart={drag(i.id)}>
-              <button className="body" aria-label={isPic(i) ? 'Open picture' : i.kind === 'video' ? 'Open video' : 'Copy text'} onClick={() => open(i)}>
-                {isPic(i) || i.kind === 'video'
-                  ? <span className="face"><img src={thumb(i)} alt="" loading="lazy" draggable={false} />{i.kind === 'video' && <i className="len"><Icon name="play" size={10} fill />{clock(i.ms)}</i>}</span>
-                  : i.kind === 'color' ? <span className="face" style={{ background: i.text! }} /> : <span className="face words">{i.text!.slice(0, 300)}</span>}
-                <span className="under"><small>{i.id === current ? <em>Ready to paste</em> : i.kind === 'color' ? i.text : ago(i.created)}{i.tags.length > 0 && <i className="tagged"> · {i.tags.join(', ')}</i>}</small></span>
-              </button>
-              <button className="pick" role="checkbox" aria-checked={picked.includes(i.id)} aria-label="Select" title="Select" onClick={() => flip(i.id)}>{picked.includes(i.id) && <Icon name="check" size={12} />}</button>
-              <div className="acts">
-                {i.kind !== 'color' && <button className="icon" aria-label="Edit" title={i.kind === 'video' ? 'Edit: cut, join, blur, speed' : i.kind === 'text' ? 'Edit the text' : 'Edit: arrows, notes, crop, blur'} onClick={() => edit(i)}><Icon name="pencil" size={15} /></button>}
-                <button className="icon" aria-label="Copy" title="Copy" onClick={() => ask('copy_item', { id: i.id }).then(() => say('Copied.'), () => {})}><Icon name="copy" size={15} /></button>
-                <button className={i.pinned ? 'icon on' : 'icon'} aria-label={i.pinned ? 'Unpin' : 'Pin'} title={i.pinned ? 'Unpin' : 'Pin'} onClick={() => ask('pin_item', { id: i.id, on: !i.pinned }).catch(() => {})}><Icon name="pin" size={15} fill={i.pinned} /></button>
-                <button className="icon" aria-label="Remove" title="Remove" onClick={() => remove([i.id])}><Icon name="trash" size={15} /></button>
-              </div>
-            </article>
-          ))}
+          {todays.map((i) => <Cell key={i.id} i={i} picked={picked.includes(i.id)} now={i.id === current} when={ago(i.created)} {...cellDo} />)}
           {earlier.length > 0 && <h2>Earlier</h2>}
           {earlier.map(([d, things]) => <Pile key={d} name={dayName(d)} things={things} open={() => { setPlace({ day: d }); setPicked([]) }} />)}
           {grouped && folders.length > 0 && (shown.length > 0 || show === 'all') && <>

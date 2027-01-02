@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, run, useEvent, type Settings } from './api'
 import { Icon } from './Icon'
+import { SYSTEM } from './system'
 
 type Link = { url: string; ip: string; code: string[] }
 
@@ -33,6 +34,8 @@ export function Cam() {
     setLive(false); setLink(null); setNote('')
   }, [])
   const phone = useCallback(async () => {
+    // Many Linux systems ship their web view without it.
+    if (typeof RTCPeerConnection === 'undefined') return setNote(`The web view of this ${SYSTEM} cannot talk to a phone. Choose a camera in Settings`)
     try {
       const l = await call<Link>('phone_open')
       ip.current = l.ip
@@ -56,7 +59,7 @@ export function Cam() {
       setLive(true); setNote('')
     } catch (e) {
       const n = (e as Error)?.name
-      if (mine === turn.current) setNote(n === 'NotFoundError' ? 'No camera found' : n === 'NotAllowedError' ? 'Allow the camera in the privacy settings of Windows' : n === 'NotReadableError' ? 'Another program uses the camera' : 'The camera did not start')
+      if (mine === turn.current) setNote(n === 'NotFoundError' ? 'No camera found' : n === 'NotAllowedError' ? `Allow the camera in the privacy settings of ${SYSTEM}` : n === 'NotReadableError' ? 'Another program uses the camera' : 'The camera did not start')
     }
   }, [stop, phone])
 

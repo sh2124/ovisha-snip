@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ACTIONS, FLOAT_ACTIONS, keyText } from './actions'
+import { ctrl, linux, mac, realCtrl, SYSTEM } from './system'
 import { call, run, useEvent, useUpdate, type Settings } from './api'
 import { Feedback } from './Feedback'
 import { Icon, type IconName } from './Icon'
@@ -11,11 +12,11 @@ import { BUILT_IN, LANGUAGES } from './languages'
 type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
 type Tab = 'general' | 'record' | 'keys' | 'float' | 'guides' | 'privacy' | 'feedback'
 const TABS: [Tab, string, IconName][] = [['general', 'General', 'set'], ['record', 'Recording', 'record'], ['keys', 'Shortcuts', 'keys'], ['float', 'Floating button', 'float'], ['guides', 'Guides', 'guide'], ['privacy', 'Privacy', 'shield'], ['feedback', 'Feedback', 'idea']]
-const INSIDE: [string, string][] = [['1 to 8', 'Change mode while capturing'], ['Esc', 'Cancel a capture or close the clipboard'], ['↑ ↓ Enter', 'Choose an item in the clipboard and copy it'], ['Delete', 'Remove the chosen clipboard item or shape'], ['A, B, N, X', 'Arrow, box, note and blur in Mark up'], ['T', 'Read the text in Mark up'], ['G', 'Background in Mark up'], ['Ctrl + Z', 'Undo in Mark up']]
+const INSIDE: [string, string][] = [['1 to 8', 'Change mode while capturing'], ['Esc', 'Cancel a capture or close the clipboard'], ['↑ ↓ Enter', 'Choose an item in the clipboard and copy it'], ['Delete', 'Remove the chosen clipboard item or shape'], ['A, B, N, X', 'Arrow, box, note and blur in Mark up'], ['T', 'Read the text in Mark up'], ['G', 'Background in Mark up'], [ctrl('Z'), 'Undo in Mark up']]
 const appName = (exe: string) => { const n = exe.replace(/\.exe$/i, ''); return n[0].toUpperCase() + n.slice(1) }
 
 type Press = Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'code'>
-const held = (e: Press) => [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean) as string[]
+const held = (e: Press) => [realCtrl(e) && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean) as string[]
 /** Turns a key press into text like `Alt+Shift+S`, or null when it cannot be a shortcut. */
 function readKeys(e: Press): string | null {
   const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : /^F\d{1,2}$|^PrintScreen$|^Space$/.test(e.code) ? e.code : null
@@ -44,6 +45,7 @@ export function SettingsView({ active }: { active: boolean }) {
   const [brand, setB] = useState<Brand>(NO_BRAND)
   useEffect(() => { getBrand().then(setB) }, [])
   const dress = (v: Partial<Brand>) => { const b = { ...brand, ...v }; setB(b); setFail(''); setBrand(b).catch((e) => setFail(String(e))) }
+  const [keysNote, setKeysNote] = useState('')
   const [cams, setCams] = useState<MediaDeviceInfo[]>([])
   useEffect(() => {
     if (!active || tab !== 'record' || !navigator.mediaDevices) return
@@ -54,8 +56,8 @@ export function SettingsView({ active }: { active: boolean }) {
   const update = useUpdate()
   const first = useRef(true)
   const load = useCallback(async () => {
-    const r = await call<{ settings: Settings; defaults: Settings; keyErrors: Record<string, string>; tab: Tab | '' }>('get_settings')
-    setSet(r.settings); setDefaults(r.defaults); setErrors(r.keyErrors)
+    const r = await call<{ settings: Settings; defaults: Settings; keyErrors: Record<string, string>; keysNote: string; tab: Tab | '' }>('get_settings')
+    setSet(r.settings); setDefaults(r.defaults); setErrors(r.keyErrors); setKeysNote(r.keysNote)
     if (first.current && r.tab) setTab(r.tab)
     first.current = false
   }, [])
@@ -130,8 +132,8 @@ export function SettingsView({ active }: { active: boolean }) {
             <button className="dash" disabled={!!adding} onClick={() => setAdding(null)}>Cancel</button>
           </div>, 'A new language is downloaded once. It is smaller than 6 MB.')}
           {group('After a snip or recording', <>{flag('animate', 'Fly into the floating button', 'A short animation shows that it is saved and ready to paste')}{flag('saveFile', 'Also save as a file', 'In Pictures or Videos, in the Ovisha Snip folder')}</>)}
-          {group('Look', <div className="row"><div><b>Colors</b></div><div className="seg">{([['system', 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, name]) => <button key={id} aria-pressed={set.theme === id} onClick={() => save({ theme: id })}>{name}</button>)}</div></div>)}
-          {group('Windows', flag('startWithWindows', 'Start with Windows'))}
+          {group('Look', <div className="row"><div><b>Colors</b></div><div className="seg">{([['system', mac ? 'Like the Mac' : linux ? 'Like the system' : 'Like Windows'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, name]) => <button key={id} aria-pressed={set.theme === id} onClick={() => save({ theme: id })}>{name}</button>)}</div></div>)}
+          {group(mac ? 'Mac' : linux ? 'Computer' : 'Windows', flag('startWithWindows', `Start with ${SYSTEM}`))}
           {update && group('Updates', <>
             {flag('autoUpdate', 'Update by itself', 'Downloads new versions in the background')}
             <div className="row"><div><b>Version {update.current}</b>{update.stage && <small role="status">{{ checking: 'Looking for a new version', latest: 'You have the newest version', ready: `Version ${update.version} is ready`, failed: 'Could not reach the update server. Try again later.' }[update.stage]}</small>}</div>
@@ -155,7 +157,7 @@ export function SettingsView({ active }: { active: boolean }) {
             {flag('recClicks', 'Show a ring on clicks')}
             {flag('recZoom', 'Zoom in on clicks', 'Moves closer where you click, and back after two seconds')}
           </>)}
-          {group('Keyboard', flag('recKeys', 'Show shortcuts', 'Such as Ctrl + C. What you type is never shown.'))}
+          {group('Keyboard', flag('recKeys', 'Show shortcuts', `Such as ${ctrl('C')}. What you type is never shown.`))}
           {group('Camera', <>
             {flag('recCam', 'Show the camera', 'A round picture in a corner of the recording')}
             <div className="row"><div><b>Camera</b>{set.cam === 'phone' && <small>A code to scan appears when you record</small>}</div>
@@ -169,7 +171,8 @@ export function SettingsView({ active }: { active: boolean }) {
         </>}
 
         {tab === 'keys' && <>
-          {group('Anywhere in Windows', ACTIONS.map((a) => (
+          {keysNote && <p className="plain">{keysNote}</p>}
+          {group(mac ? 'Anywhere on your Mac' : linux ? 'Anywhere on your computer' : 'Anywhere in Windows', ACTIONS.map((a) => (
             <div className="row key" key={a.id}>
               <Icon name={a.icon} />
               <div><b>{a.label}</b>{errors[a.id] && <small className="bad">{errors[a.id]}</small>}</div>

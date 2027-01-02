@@ -96,12 +96,17 @@ struct Spent {
     frames: u64,
     /// Frames that came later than their time, so the one before was shown longer
     late: u64,
+    /// The system woke us later than asked
+    overslept: Duration,
+    sound: Duration,
+    /// Frames that were the same as the one before, so that nothing had to be worked out again
+    same: u64,
 }
 
 impl Spent {
     fn report(&self, total: Duration, w: u32, h: u32) -> String {
         let avg = |d: Duration| format!("{:.1} ms", d.as_secs_f64() * 1000.0 / self.frames.max(1) as f64);
-        format!("{w}x{h}, {} frames, {} late; per frame: copy {}, zoom {}, colours {}, encoder {}; {:.1} s", self.frames, self.late, avg(self.grab), avg(self.zoom), avg(self.convert), avg(self.encode), total.as_secs_f64())
+        format!("{w}x{h}, {} frames, {} late, {} without a change; per frame: copy {}, zoom {}, colours {}, encoder {}, sound {}, overslept {}; {:.1} s", self.frames, self.late, self.same, avg(self.grab), avg(self.zoom), avg(self.convert), avg(self.encode), avg(self.sound), avg(self.overslept), total.as_secs_f64())
     }
 }
 
@@ -114,7 +119,7 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
     let ready = Instant::now();
     let (w, h) = size(t.w, t.h);
     let full = if (w, h) == (t.w & !1, t.h & !1) { (w, h) } else { (t.w, t.h) };
-    let mut grab = Grabber::new(full, (w, h))?;
+    let mut grab = Grabber::new([t.x, t.y], full, (w, h), o.pointer)?;
     let (sound, missing) = Mixer::open(o.mic, o.system);
     if !missing.is_empty() {
         warn(&missing.join(" and "));
@@ -129,6 +134,8 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
     let (mut zoom, mut held, mut large, mut clean) = (crate::zoom::Zoom::default(), false, vec![], Vec::<u8>::new());
     let (mut nv12, mut first, mut last) = (vec![], None, None::<i64>);
     let (mut x, mut y) = (t.x, t.y);
+    // The last frame was made from an enlarged picture
+    let mut near = false;
     let mut samples = 0i64;
     let mut paused = Duration::ZERO;
     let mut spent = Spent::default();
@@ -147,7 +154,9 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         let n = (now.as_micros() as i64 * FPS as i64) / 1_000_000;
         if last.is_some_and(|l| n <= l) {
             let next = Duration::from_micros(((last.unwrap() + 1) * 1_000_000 / FPS as i64) as u64);
-            std::thread::sleep(next.saturating_sub(now).clamp(Duration::from_millis(1), Duration::from_millis(40)));
+            let (nap, slept) = (next.saturating_sub(now).clamp(Duration::from_millis(1), Duration::from_millis(40)), Instant::now());
+            std::thread::sleep(nap);
+            spent.overslept += slept.elapsed().saturating_sub(nap);
             if !c.stop.load(SeqCst) {
                 continue;
             }
@@ -167,8 +176,9 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         let took = Instant::now();
         // Asked before the grab, which also looks at the button.
         let mouse = if o.zoom { platform::mouse() } else { None };
-        let px = grab.grab(x, y, o.pointer, o.clicks);
-        let mut px = px;
+        let (mut px, mut same) = grab.grab(x, y, o.pointer, o.clicks);
+        same &= !near && !nv12.is_empty();
+        near = false;
         spent.grab += took.elapsed();
         let took = Instant::now();
         if o.zoom {
@@ -196,11 +206,17 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
                     crate::zoom::keep(px, &mut large, w as usize, h as usize, p);
                 }
                 px = &large;
+                (near, same) = (true, false);
             }
         }
         spent.zoom += took.elapsed();
         let took = Instant::now();
-        to_nv12(px, w as usize, h as usize, &mut nv12);
+        // On a still screen the colours are right already. The video gets a frame all the same.
+        if same {
+            spent.same += 1;
+        } else {
+            to_nv12(px, w as usize, h as usize, &mut nv12);
+        }
         spent.convert += took.elapsed();
         if first.is_none() {
             first = Some(to_image(px, w, h));
@@ -217,8 +233,10 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         c.millis.store(ms, SeqCst);
         if with_sound {
             let want = (n + 1) * 48000 / FPS as i64 - samples;
+            let took = Instant::now();
             let pcm = sound.take(want.max(0) as usize);
             enc.audio(&pcm, samples * SECOND / 48000)?;
+            spent.sound += took.elapsed();
             samples += want.max(0);
         }
         if closed || c.stop.load(SeqCst) {
@@ -276,17 +294,24 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (a, b) = (d.path().join("a.mp4"), d.path().join("b.mp4"));
         let c = Control::default();
-        let done = std::thread::scope(|s| {
-            s.spawn(|| {
-                std::thread::sleep(Duration::from_millis(2200));
+        let (done, stopped) = std::thread::scope(|s| {
+            let stop = s.spawn(|| {
+                // Counted from the first picture: a slow machine needs seconds to get the encoder and the sound ready.
+                let end = Instant::now() + Duration::from_secs(30);
+                while c.millis.load(SeqCst) == 0 && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                std::thread::sleep(Duration::from_millis(1700));
                 c.stop.store(true, SeqCst);
+                c.millis.load(SeqCst)
             });
             let t = Target { x: 60, y: 100, w: 401, h: 300, window: None, shift: (0, 0), full: false };
-            record(&t, &Options { mic: true, system: true, pointer: true, clicks: true, zoom: true }, &c, &a, |m| println!("no {m}"), |_, _| {}, || vec![[100, 150, 30, 30, 30]]).unwrap()
+            let done = record(&t, &Options { mic: true, system: true, pointer: true, clicks: true, zoom: true }, &c, &a, |m| println!("no {m}"), |_, _| {}, || vec![[100, 150, 30, 30, 30]]).unwrap();
+            (done, stop.join().unwrap())
         });
         println!("{} ms, {} bytes", done.millis, std::fs::metadata(&a).unwrap().len());
-        // The 2.2 seconds include getting the encoder and sound ready, which takes up to a second on slow machines.
-        assert!((1100..2700).contains(&done.millis));
+        // As long as it ran, apart from the frame that was being made when it stopped.
+        assert!(stopped >= 1500 && (stopped - 50..stopped + 1500).contains(&done.millis), "stopped at {stopped} ms, the file has {} ms", done.millis);
         assert_eq!((done.w, done.h), (400, 300));
         platform::trim(&a, &b, 400, 300, FPS, SECOND / 2, SECOND * 3 / 2).unwrap();
         assert!(std::fs::metadata(&b).unwrap().len() > 2000);

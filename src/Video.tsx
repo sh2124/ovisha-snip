@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { blob, call, clock, pic, run, thumb, useEvent, type Item } from './api'
+import { ctrl } from './system'
 import { Icon } from './Icon'
 import { Menu } from './Menu'
 import { Progress, useProgress } from './Progress'
@@ -328,7 +329,7 @@ export function Video({ id, active }: TabProps) {
           <button className="icon" aria-label="Move this part earlier" title="Move this part earlier" disabled={!!busy || at < 1} onClick={() => { pause(); setParts(swap(parts, at, -1)) }}><Icon name="back" size={16} /></button>
           <button className="icon" aria-label="Move this part later" title="Move this part later" disabled={!!busy || at > parts.length - 2} onClick={() => { pause(); setParts(swap(parts, at, 1)) }}><Icon name="next" size={16} /></button>
         </>}
-        <button className="icon" aria-label="Undo" title="Undo (Ctrl + Z)" disabled={!!busy || !undo.current.length} onClick={back}><Icon name="undo" size={16} /></button>
+        <button className="icon" aria-label="Undo" title={`Undo (${ctrl('Z')})`} disabled={!!busy || !undo.current.length} onClick={back}><Icon name="undo" size={16} /></button>
         <Menu label="Add another video at the end" className="pill" up disabled={!!busy} button={<><Icon name="plus" size={15} />Add video</>}>
           {more.length
             ? <div className="shelf">{more.map((o) => <button key={o.id} title={`Recording ${clock(o.ms)}`} aria-label={`Add recording of ${clock(o.ms)}`} onClick={() => add(o)}><img src={thumb(o)} alt="" loading="lazy" /></button>)}</div>

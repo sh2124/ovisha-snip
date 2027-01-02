@@ -129,6 +129,12 @@ pub fn running_apps() -> Vec<String> {
     v
 }
 
+/// Whether Windows leaves this window out of every picture of the screen. Windows 10 does that since 2020.
+pub fn left_out(w: &tauri::WebviewWindow) -> bool {
+    let mut how = 0u32;
+    w.hwnd().is_ok_and(|h| unsafe { GetWindowDisplayAffinity(HWND(h.0 as _), &mut how) }.is_ok()) && how == WDA_EXCLUDEFROMCAPTURE.0
+}
+
 /// Goes up by one each time any program changes the clipboard.
 pub fn clip_seq() -> u64 {
     unsafe { GetClipboardSequenceNumber() as u64 }
@@ -254,15 +260,27 @@ mod tests {
 
     #[test]
     fn captures_the_exact_screen_pixels() {
-        unsafe {
-            let dc = GetDC(None);
+        // In a window of its own: the desktop may paint over what is drawn straight on the screen.
+        let img = unsafe {
+            let m = GetModuleHandleW(None).unwrap();
+            let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("STATIC"), w!("colours"), WS_POPUP | WS_VISIBLE, 10, 10, 30, 10, None, None, Some(m.into()), None).unwrap();
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            }
+            let dc = GetDC(Some(h));
             for (i, c) in [0x0000FFu32, 0x00FF00, 0xFF0000].iter().enumerate() {
                 let brush = CreateSolidBrush(::windows::Win32::Foundation::COLORREF(*c));
-                FillRect(dc, &RECT { left: 10 + i as i32 * 10, top: 10, right: 20 + i as i32 * 10, bottom: 20 }, brush);
+                FillRect(dc, &RECT { left: i as i32 * 10, top: 0, right: 10 + i as i32 * 10, bottom: 10 }, brush);
+                let _ = DeleteObject(brush.into());
             }
-            ReleaseDC(None, dc);
-        }
-        let img = capture(10, 10, 30, 10).unwrap();
+            let _ = GdiFlush();
+            ReleaseDC(Some(h), dc);
+            std::thread::sleep(Duration::from_millis(200));
+            let img = capture(10, 10, 30, 10).unwrap();
+            let _ = DestroyWindow(h);
+            img
+        };
         assert_eq!(img.dimensions(), (30, 10));
         assert_eq!([img.get_pixel(5, 5).0, img.get_pixel(15, 5).0, img.get_pixel(25, 5).0], [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]]);
     }

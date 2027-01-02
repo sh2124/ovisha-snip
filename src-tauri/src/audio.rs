@@ -46,13 +46,18 @@ impl Feed {
 #[derive(Default)]
 pub struct Mixer {
     queues: Vec<Queue>,
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     _streams: Vec<cpal::Stream>,
+    #[cfg(target_os = "linux")]
+    _streams: Vec<crate::platform::Ear>,
+    /// A Mac gives what it plays in the same way as what it shows.
+    #[cfg(target_os = "macos")]
+    _ear: Option<crate::platform::Ear>,
 }
 
 impl Mixer {
     /// Answers also what could not be opened, to tell the person.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     pub fn open(mic: bool, system: bool) -> (Self, Vec<&'static str>) {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         use cpal::{Sample, SampleFormat};
@@ -60,6 +65,14 @@ impl Mixer {
         let (mut m, mut missing) = (Self::default(), vec![]);
         for (on, is_mic, name) in [(mic, true, "microphone"), (system, false, "system sound")] {
             if !on {
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if !is_mic {
+                let queue = Queue::default();
+                let mut f = Feed::new(queue.clone(), 2, RATE);
+                m._ear = crate::platform::Ear::open(move |d| f.push(d.iter().copied()));
+                if m._ear.is_some() { m.queues.push(queue) } else { missing.push(name) }
                 continue;
             }
             let run = || -> Option<(Queue, cpal::Stream)> {
@@ -90,9 +103,22 @@ impl Mixer {
         (m, missing)
     }
 
-    #[cfg(not(windows))]
-    pub fn open(_: bool, _: bool) -> (Self, Vec<&'static str>) {
-        Default::default()
+    #[cfg(target_os = "linux")]
+    pub fn open(mic: bool, system: bool) -> (Self, Vec<&'static str>) {
+        let (mut m, mut missing) = (Self::default(), vec![]);
+        for (on, is_mic, name) in [(mic, true, "microphone"), (system, false, "system sound")] {
+            let queue = Queue::default();
+            let mut f = Feed::new(queue.clone(), 2, RATE);
+            match on.then(|| crate::platform::Ear::open(is_mic, move |d| f.push(d.iter().copied()))) {
+                Some(Some(s)) => {
+                    m.queues.push(queue);
+                    m._streams.push(s);
+                }
+                Some(None) => missing.push(name),
+                None => {}
+            }
+        }
+        (m, missing)
     }
 
     /// Exactly `n` stereo samples. Silence where a device gave nothing, which system sound does when nothing plays.

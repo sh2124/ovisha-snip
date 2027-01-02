@@ -1,0 +1,47 @@
+{
+  "bundle": {
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "category": "Utility",
+    "linux": {
+      "deb": {
+        "depends": [
+          "ffmpeg",
+          "pulseaudio-utils"
+        ],
+        "recommends": [
+          "gstreamer1.0-tools",
+          "gstreamer1.0-pipewire",
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-libav"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "/usr/bin/ffmpeg",
+          "/usr/bin/parec"
+        ],
+        "recommends": [
+          "gstreamer1",
+          "pipewire-gstreamer",
+          "gstreamer1-plugins-good",
+          "gstreamer1-plugin-libav",
+          "gstreamer1-plugin-openh264"
+        ]
+      },
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    }
+  }
+}

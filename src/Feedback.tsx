@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { call, useUpdate } from './api'
 import { Icon } from './Icon'
+import { ctrl, linux, mac } from './system'
 
 type Kind = 'feature' | 'bug'
 type Draft = { kind: Kind; title: string; what: string; more: string; name: string }
@@ -10,7 +11,8 @@ const WORDS: Record<Kind, { title: string; hint: string; what: string; more: str
   bug: { title: 'What is wrong?', hint: 'Such as: The video has no sound', what: 'What happened?', more: 'How can we see it too? List the steps' },
 }
 
-async function windowsName() {
+async function systemName() {
+  if (mac || linux) return mac ? 'Mac' : 'Linux'
   const nav = navigator as Navigator & { userAgentData?: { platform: string; getHighEntropyValues?: (h: string[]) => Promise<{ platform?: string; platformVersion?: string }> } }
   const v = await nav.userAgentData?.getHighEntropyValues?.(['platformVersion']).catch(() => null)
   const n = v?.platformVersion ?? ''
@@ -33,10 +35,10 @@ const saved = (): Draft => { try { return { ...EMPTY, ...JSON.parse(localStorage
 export function Feedback() {
   const [d, setD] = useState(saved)
   const [to, setTo] = useState('')
-  const [system, setSystem] = useState('Windows')
+  const [system, setSystem] = useState(mac ? 'Mac' : linux ? 'Linux' : 'Windows')
   const [status, setStatus] = useState('')
   const version = useUpdate()?.current ?? ''
-  useEffect(() => { call<string>('mailbox').then(setTo); windowsName().then(setSystem) }, [])
+  useEffect(() => { call<string>('mailbox').then(setTo); systemName().then(setSystem) }, [])
   const change = (p: Partial<Draft>) => {
     const n = { ...d, ...p }
     setD(n); setStatus('')
@@ -44,7 +46,7 @@ export function Feedback() {
   }
   const w = WORDS[d.kind], ready = !!d.title.trim() && !!d.what.trim(), mail = email(d, version, system)
   const open = (gmail: boolean) => call<boolean>('write_email', { ...mail, gmail }).then(
-    (filled) => setStatus(filled ? 'Your email is open. Check it, then choose Send.' : 'Your email is open and the message is copied. Press Ctrl + V in it, then choose Send.'),
+    (filled) => setStatus(filled ? 'Your email is open. Check it, then choose Send.' : `Your email is open and the message is copied. Press ${ctrl('V')} in it, then choose Send.`),
     (e) => setStatus(String(e)))
   return (
     <form className="feedback" onSubmit={(e) => { e.preventDefault(); if (ready) open(true) }}>

@@ -14,6 +14,26 @@ export type Guide = { id: number; title: string; intro: string; steps: Step[]; c
 export type Folder = { id: number; name: string }
 export type WinRect = { id: number; x: number; y: number; w: number; h: number; title: string }
 
+const sameItem = (a: Item, b: Item) => (Object.keys(b) as (keyof Item)[]).every((k) => k === 'tags' ? a.tags.join('\n') === b.tags.join('\n') : a[k] === b[k])
+/** The new list, with the old object for everything that did not change, so that only what is new is drawn again. */
+export function keepSame(old: Item[], now: Item[]) {
+  const was = new Map(old.map((i) => [i.id, i]))
+  return now.map((i) => { const o = was.get(i.id); return o && sameItem(o, i) ? o : i })
+}
+const plain = new WeakMap<Item, string>()
+/** Everything in an item that search looks at, in small letters. */
+export function searchText(i: Item) {
+  let t = plain.get(i)
+  if (t == null) plain.set(i, t = [i.text, i.found, ...i.tags].filter(Boolean).join('\n').toLowerCase())
+  return t
+}
+/** The same function for as long as the screen is open. It always runs the newest version. */
+export function useSame<A extends unknown[], T>(fn: (...a: A) => T) {
+  const last = useRef(fn)
+  last.current = fn
+  return useCallback((...a: A) => last.current(...a), [])
+}
+
 /** Address of a picture served by the Rust side. */
 export const pic = (path: string) => convertFileSrc('', 'snip') + path
 export const call = invoke

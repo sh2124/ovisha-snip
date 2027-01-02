@@ -1,6 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, clock, thumb, useEvent, type Guide, type Item } from './api'
+import { ctrl } from './system'
 import { Editor } from './Editor'
 import { GuideView } from './Guide'
 import { Icon } from './Icon'
@@ -121,7 +122,7 @@ export function Main() {
               onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); setDrag(key) }} onDragEnter={() => over(key)} onDragOver={(e) => e.preventDefault()} onDragEnd={() => setDrag(null)}>
               {x?.pic ? <img src={x.pic} alt="" draggable={false} /> : <Icon name={t.kind === 'settings' ? 'set' : 'guide'} size={15} />}
               <span>{x?.name ?? ''}</span>
-              <button aria-label={`Close ${x?.name ?? 'tab'}`} title="Close (Ctrl + W)" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); shut(key) }}><Icon name="x" size={12} /></button>
+              <button aria-label={`Close ${x?.name ?? 'tab'}`} title={`Close (${ctrl('W')})`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); shut(key) }}><Icon name="x" size={12} /></button>
             </div>
           )
         })}

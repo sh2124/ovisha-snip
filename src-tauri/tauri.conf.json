@@ -11,6 +11,7 @@
   },
   "app": {
     "windows": [],
+    "macOSPrivateApi": true,
     "security": {
       "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data: snip: http://snip.localhost; media-src 'self' blob: snip: http://snip.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' blob: ipc: http://ipc.localhost snip: http://snip.localhost"
     }
