@@ -4,13 +4,13 @@ use super::mac_video::{content, Stream};
 use super::{Area, Click, Monitor, What, WinRect};
 use image::RgbaImage;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::MainThreadMarker;
 use objc2_app_kit::*;
 use objc2_application_services::{kAXTrustedCheckOptionPrompt, AXError, AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXUIElement};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
-use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSActivityOptions, NSArray, NSDictionary, NSNumber, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect, NSSize, NSString};
 use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::SeqCst};
@@ -406,8 +406,9 @@ pub fn clip_private() -> bool {
 }
 /// Calls `on_change` on its own thread after each clipboard change. A Mac does not tell, so it is asked.
 pub fn watch_clipboard(on_change: impl Fn() + Send + 'static) {
+    // Read before the thread starts, or a copy made meanwhile would be missed.
+    let mut last = clip_seq();
     std::thread::spawn(move || {
-        let mut last = clip_seq();
         loop {
             std::thread::sleep(Duration::from_millis(250));
             objc2::rc::autoreleasepool(|_| {
@@ -458,6 +459,26 @@ pub fn wheel(x: i32, y: i32, by: i32) {
 fn held(b: CGMouseButton) -> bool {
     CGEventSource::button_state(CGEventSourceStateID::CombinedSessionState, b)
 }
+/// Goes up with each press. A tap on a trackpad can be over before anyone looks whether the button is down.
+pub(super) fn presses(right: bool) -> u32 {
+    CGEventSource::counter_for_event_type(CGEventSourceStateID::CombinedSessionState, if right { CGEventType::RightMouseDown } else { CGEventType::LeftMouseDown })
+}
+
+/// While this exists, the Mac does not slow this program down when no window of it is in front.
+pub(super) struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+unsafe impl Send for Awake {}
+impl Awake {
+    pub fn new() -> Self {
+        let why = NSString::from_str("Following the screen");
+        Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical, &why))
+    }
+}
+impl Drop for Awake {
+    fn drop(&mut self) {
+        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+    }
+}
+
 /// Where the mouse is, and whether its button is down
 pub fn mouse() -> Option<(i32, i32, bool)> {
     pointer().map(|(x, y)| (x, y, held(CGMouseButton::Left)))
@@ -499,7 +520,9 @@ pub fn watch_clicks(stop: Arc<AtomicBool>, blocked: Vec<String>, send: impl Fn(C
     let names = may_act(true);
     // A menu is gone soon after a click, so the picture has to be there already.
     let mut live: HashMap<u32, Stream> = HashMap::new();
-    let mut was = [false; 2];
+    let count = || [presses(false), presses(true)];
+    let mut was = count();
+    let _awake = Awake::new();
     while !stop.load(SeqCst) {
         objc2::rc::autoreleasepool(|_| -> Result<(), String> {
             let Some(p) = pointer() else { return Ok(()) };
@@ -507,8 +530,8 @@ pub fn watch_clicks(stop: Arc<AtomicBool>, blocked: Vec<String>, send: impl Fn(C
             if !live.contains_key(&s.id) {
                 live.insert(s.id, Stream::start(&s, 1.0, false)?);
             }
-            let now = [held(CGMouseButton::Left), held(CGMouseButton::Right)];
-            let new = (0..2).find(|i| now[*i] && !was[*i]);
+            let now = count();
+            let new = (0..2).find(|i| now[*i] != was[*i]);
             was = now;
             if let Some(i) = new {
                 if let Some(c) = look(&s, &live[&s.id], p, i == 1, &blocked, names) {

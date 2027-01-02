@@ -18,7 +18,7 @@ do_ record; see 5-choose-recording 3
 osascript -e 'tell application "System Events" to key code 53'; sleep 2
 do_ settings; see 6-settings 3
 # As a person: drag an area, record the screen, make a guide and take a long page.
-which cliclick > /dev/null || brew install -q cliclick > /dev/null 2>&1
+which cliclick > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q cliclick > /dev/null 2>&1
 drag() { cliclick -w 60 "dd:$1" "dm:$2" "dm:$3" "du:$3"; }
 seq -f "Line %g of a page that is longer than its window" 300 > "$out/page.txt"
 open -a TextEdit "$out/page.txt"; sleep 4
@@ -38,3 +38,4 @@ kill -0 $pid && echo "still running" || { echo "::error::The app stopped"; exit 
 if kill -0 $pid 2>/dev/null; then echo "::error::The app did not quit"; exit 1; fi
 ls "$data"/*/*.png > /dev/null 2>&1 || ls "$data"/*.png > /dev/null 2>&1 || { echo "::error::The snip was not saved"; exit 1; }
 ls "$data"/captures/*.mp4 > /dev/null 2>&1 || { echo "::error::The recording was not saved"; exit 1; }
+! grep -q "message: No steps yet" "$out/app.log" || { echo "::error::The guide missed the clicks"; exit 1; }

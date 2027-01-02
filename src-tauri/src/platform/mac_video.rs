@@ -1,5 +1,5 @@
 //! Mac: frames and sound from ScreenCaptureKit, and MP4 files written and read by AVFoundation.
-use super::mac::{is_out, may_look, mouse, screen_at, screens, Screen, OUT_NEWS};
+use super::mac::{is_out, may_look, mouse, presses, screen_at, screens, Awake, Screen, OUT_NEWS};
 use super::Sample;
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
@@ -265,6 +265,8 @@ pub struct Grabber {
     px: Vec<u8>,
     drawn: Option<(i32, i32)>,
     clicked: Option<Instant>,
+    presses: u32,
+    _awake: Awake,
 }
 
 impl Grabber {
@@ -274,7 +276,7 @@ impl Grabber {
         let screen = screen_at(at[0] + src.0 / 2, at[1] + src.1 / 2).ok_or("No screen was found")?;
         let stream = Stream::start(&screen, out.0 as f64 / src.0 as f64, pointer)?;
         let n = (out.0 * out.1 * 4) as usize;
-        Ok(Self { src, out, pointer, stream, screen, clean: vec![0; n], at: None, count: 0, px: vec![0; n], drawn: None, clicked: None })
+        Ok(Self { src, out, pointer, stream, screen, clean: vec![0; n], at: None, count: 0, px: vec![0; n], drawn: None, clicked: None, presses: presses(false), _awake: Awake::new() })
     }
 
     /// Copies the screen, and answers whether it is another picture than before.
@@ -314,7 +316,9 @@ impl Grabber {
     pub fn grab(&mut self, x0: i32, y0: i32, _: bool, clicks: bool) -> (&[u8], bool) {
         let news = self.look(x0, y0);
         let m = if clicks { mouse() } else { None };
-        if m.is_some_and(|m| m.2) {
+        let n = presses(false);
+        if m.is_some_and(|m| m.2) || n != self.presses {
+            self.presses = n;
             self.clicked = Some(Instant::now());
         }
         // Stays a moment, so that a quick click can be seen too.
