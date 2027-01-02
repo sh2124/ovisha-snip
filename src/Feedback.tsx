@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { call, useUpdate } from './api'
+import { tr } from './lang'
 import { Icon } from './Icon'
 
 type Kind = 'feature' | 'bug'
@@ -48,18 +49,18 @@ export function Feedback() {
     (e) => setStatus(String(e)))
   return (
     <form className="feedback" onSubmit={(e) => { e.preventDefault(); if (ready) open(true) }}>
-      <div className="seg">{([['feature', 'Suggest a feature'], ['bug', 'Report a bug']] as const).map(([k, name]) => <button key={k} type="button" aria-pressed={d.kind === k} onClick={() => change({ kind: k })}>{name}</button>)}</div>
-      <label>{w.title}<input value={d.title} maxLength={120} placeholder={w.hint} onChange={(e) => change({ title: e.target.value })} /></label>
-      <label>{w.what}<textarea rows={4} value={d.what} maxLength={4000} onChange={(e) => change({ what: e.target.value })} /></label>
-      <label><span>{w.more} <small>(optional)</small></span><textarea rows={3} value={d.more} maxLength={4000} onChange={(e) => change({ more: e.target.value })} /></label>
-      <label><span>Your name <small>(optional)</small></span><input value={d.name} maxLength={80} onChange={(e) => change({ name: e.target.value })} /></label>
-      <details><summary>See the email</summary><pre>{`To: ${to}\nSubject: ${mail.subject}\n\n${mail.body}`}</pre></details>
+      <div className="seg">{([['feature', 'Suggest a feature'], ['bug', 'Report a bug']] as const).map(([k, name]) => <button key={k} type="button" aria-pressed={d.kind === k} onClick={() => change({ kind: k })}>{tr(name)}</button>)}</div>
+      <label>{tr(w.title)}<input value={d.title} maxLength={120} placeholder={tr(w.hint)} onChange={(e) => change({ title: e.target.value })} /></label>
+      <label>{tr(w.what)}<textarea rows={4} value={d.what} maxLength={4000} onChange={(e) => change({ what: e.target.value })} /></label>
+      <label><span>{tr(w.more)} <small>{tr('(optional)')}</small></span><textarea rows={3} value={d.more} maxLength={4000} onChange={(e) => change({ more: e.target.value })} /></label>
+      <label><span>{tr('Your name')} <small>{tr('(optional)')}</small></span><input value={d.name} maxLength={80} onChange={(e) => change({ name: e.target.value })} /></label>
+      <details><summary>{tr('See the email')}</summary><pre>{`To: ${to}\nSubject: ${mail.subject}\n\n${mail.body}`}</pre></details>
       <footer>
-        <button className="pill primary" disabled={!ready}><Icon name="mail" size={15} />Open in Gmail</button>
-        <button type="button" className="pill" disabled={!ready} onClick={() => open(false)}>Open in my mail app</button>
-        {(d.title || d.what || d.more) && <button type="button" className="link" onClick={() => change({ title: '', what: '', more: '' })}>Clear</button>}
+        <button className="pill primary" disabled={!ready}><Icon name="mail" size={15} />{tr('Open in Gmail')}</button>
+        <button type="button" className="pill" disabled={!ready} onClick={() => open(false)}>{tr('Open in my mail app')}</button>
+        {(d.title || d.what || d.more) && <button type="button" className="link" onClick={() => change({ title: '', what: '', more: '' })}>{tr('Clear')}</button>}
       </footer>
-      <p role="status">{status || (ready ? `Nothing is sent before you choose Send in your email.${d.kind === 'bug' ? ' You can paste a snip of the problem in it too.' : ''}` : 'Fill in the first two to continue.')}</p>
+      <p role="status">{tr(status) || (ready ? [tr('Nothing is sent before you choose Send in your email.'), d.kind === 'bug' && tr('You can paste a snip of the problem in it too.')].filter(Boolean).join(' ') : tr('Fill in the first two to continue.'))}</p>
     </form>
   )
 }

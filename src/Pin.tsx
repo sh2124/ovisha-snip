@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { call, pic } from './api'
+import { tr } from './lang'
 import { Icon } from './Icon'
 
 const src = pic(`pin/${getCurrentWindow().label.split('-')[1]}`)
@@ -30,12 +31,12 @@ export function Pin() {
   return (
     <div className="pinned" onPointerDown={(e) => { from.current = e.button ? null : [e.screenX, e.screenY] }} onPointerUp={() => { from.current = null }}
       onPointerMove={(e) => { const f = from.current; if (f && Math.hypot(e.screenX - f[0], e.screenY - f[1]) > 3) { from.current = null; go('drag') } }} onDoubleClick={() => go('close')}>
-      <img src={src} alt="Pinned snip" draggable={false} />
-      {note && <p role="status">{note}</p>}
+      <img src={src} alt={tr('Pinned snip')} draggable={false} />
+      {note && <p role="status">{tr(note)}</p>}
       <div onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        <button className="icon" aria-label="Copy" title="Copy (Ctrl + C)" onClick={() => go('copy').then(() => setNote('Copied'))}><Icon name="copy" size={15} /></button>
-        <button className="icon" aria-label="Mark up" title="Mark up" onClick={() => go('edit')}><Icon name="pencil" size={15} /></button>
-        <button className="icon" aria-label="Close" title="Close (Esc or double-click)" onClick={() => go('close')}><Icon name="x" size={15} /></button>
+        <button className="icon" aria-label={tr('Copy')} title={tr('Copy (Ctrl + C)')} onClick={() => go('copy').then(() => setNote('Copied'))}><Icon name="copy" size={15} /></button>
+        <button className="icon" aria-label={tr('Mark up')} title={tr('Mark up')} onClick={() => go('edit')}><Icon name="pencil" size={15} /></button>
+        <button className="icon" aria-label={tr('Close')} title={tr('Close (Esc or double-click)')} onClick={() => go('close')}><Icon name="x" size={15} /></button>
       </div>
     </div>
   )

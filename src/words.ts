@@ -79,6 +79,25 @@ export function tableOf(lines: Word[][]): string[][] {
   })
 }
 
+/** Bands to read a tall picture in, each `[from, to]` with its own part `[own, until]`. They overlap, so that a line on an edge is whole in one of them. */
+export function bands(h: number, tall: number, over: number): { from: number; to: number; own: number; until: number }[] {
+  const n = Math.max(1, Math.ceil(h / tall)), step = h / n
+  return Array.from({ length: n }, (_, i) => {
+    const own = Math.round(i * step), until = Math.round((i + 1) * step)
+    return { from: Math.max(0, own - over), to: Math.min(h, until + over), own, until }
+  })
+}
+/** Lines from overlapping bands, top to bottom, without the ones that two bands both have. */
+export function oneOfEach(lines: Word[][]): Word[][] {
+  const out: Word[][] = [], size = (r: Rect) => r.w * r.h
+  for (const l of lines) {
+    const r = around(l)
+    const twin = out.slice(-60).some((o) => { const q = around(o), w = Math.min(r.x + r.w, q.x + q.w) - Math.max(r.x, q.x), h = Math.min(r.y + r.h, q.y + q.h) - Math.max(r.y, q.y); return w > 0 && h > 0 && w * h > 0.6 * Math.min(size(r), size(q)) })
+    if (!twin) out.push(l)
+  }
+  return out
+}
+
 /** Emails, and numbers with eight digits or more: phones, cards, accounts. */
 const PRIVATE = [/[\w.+-]+ ?@ ?[\w-]+(?:\.[\w-]+)+/g, /\+?[\d०-९][\d०-९ ()./-]{6,}[\d०-९]/g]
 export function secrets(lines: Word[][]): Word[][] {
@@ -95,3 +114,13 @@ export function secrets(lines: Word[][]): Word[][] {
   }
   return out
 }
+
+/** Solid covers over words. Words next to each other share one. `first` is the first free number. */
+export function covers(found: Word[][], first: number, u: number): Shape[] {
+  return found.flatMap((x) => pieces(x, 3)).map((w, i) => {
+    const r = around(w), p = r.h * 0.2
+    return { id: first + i, tool: 'hide', solid: true, style: 'line', color: '#16181D', w: 5 * u, u, text: '', pts: [{ x: r.x - p, y: r.y - p }, { x: r.x + r.w + p, y: r.y + r.h + p }] }
+  })
+}
+/** Lines and text keep a sensible size on both small and very large snips. */
+export const unit = (w: number, h: number) => Math.max(0.8, Math.min(4, Math.max(w, h) / 890))

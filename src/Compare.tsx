@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { call, type Item } from './api'
+import { tr } from './lang'
 import { Icon } from './Icon'
 import { differences, joinedBytes, view } from './join'
 
@@ -48,26 +49,26 @@ export function Compare({ pair, close }: { pair: [Item, Item]; close: () => void
   const width = (i: number) => pics ? { width: `${pics[i].naturalWidth / maxW * 100}%` } : undefined
 
   return (
-    <div className="compare" role="dialog" aria-label="Compare two pictures">
+    <div className="compare" role="dialog" aria-label={tr('Compare two pictures')}>
       <header>
-        <div className="seg">{HOW.map(([id, name]) => <button key={id} aria-pressed={how === id} onClick={() => setHow(id)}>{name}</button>)}</div>
-        <span className="status" role="status">{status}</span>
-        <button className="pill" onClick={() => setPair([b, a])}><Icon name="repeat" size={15} />Swap</button>
-        <button className="pill" title="Joins both in one new picture" onClick={async () => {
+        <div className="seg">{HOW.map(([id, name]) => <button key={id} aria-pressed={how === id} onClick={() => setHow(id)}>{tr(name)}</button>)}</div>
+        <span className="status" role="status">{tr(status)}</span>
+        <button className="pill" onClick={() => setPair([b, a])}><Icon name="repeat" size={15} />{tr('Swap')}</button>
+        <button className="pill" title={tr('Joins both in one new picture')} onClick={async () => {
           try { await call('add_frame', await joinedBytes([a, b], 'row')); setStatus('Copied, and saved in your library') } catch (e) { setStatus(String(e)) }
-        }}><Icon name="join" size={15} />Save side by side</button>
-        <button className="icon" aria-label="Close" title="Close (Esc)" onClick={close}><Icon name="x" size={16} /></button>
+        }}><Icon name="join" size={15} />{tr('Save side by side')}</button>
+        <button className="icon" aria-label={tr('Close')} title={tr('Close (Esc)')} onClick={close}><Icon name="x" size={16} /></button>
       </header>
       {pics && (how === 'both'
-        ? <div className="two"><img src={pics[0].src} alt="First picture" crossOrigin="anonymous" /><img src={pics[1].src} alt="Second picture" crossOrigin="anonymous" /></div>
+        ? <div className="two"><img src={pics[0].src} alt={tr('First picture')} crossOrigin="anonymous" /><img src={pics[1].src} alt={tr('Second picture')} crossOrigin="anonymous" /></div>
         : <div className="screen">
           <div className="film" ref={film} style={{ aspectRatio: shape, '--shape': shape, maxWidth: maxW } as React.CSSProperties}
             onPointerDown={(e) => { if (how === 'slide' && !e.button) { e.currentTarget.setPointerCapture(e.pointerId); slide(e) } }}
             onPointerMove={(e) => { if (how === 'slide' && e.buttons) slide(e) }}>
             {how === 'diff' ? <canvas ref={canvas} /> : <>
-              <div className="under2"><img src={pics[1].src} alt="Second picture" style={width(1)} crossOrigin="anonymous" draggable={false} /></div>
-              <div className="under2" style={{ clipPath: `inset(0 ${100 - edge}% 0 0)` }}><img src={pics[0].src} alt="First picture" style={width(0)} crossOrigin="anonymous" draggable={false} /></div>
-              <div className="handle" style={{ left: `${edge}%` }} role="slider" tabIndex={0} aria-label="Edge between the pictures" aria-valuenow={Math.round(edge)}
+              <div className="under2"><img src={pics[1].src} alt={tr('Second picture')} style={width(1)} crossOrigin="anonymous" draggable={false} /></div>
+              <div className="under2" style={{ clipPath: `inset(0 ${100 - edge}% 0 0)` }}><img src={pics[0].src} alt={tr('First picture')} style={width(0)} crossOrigin="anonymous" draggable={false} /></div>
+              <div className="handle" style={{ left: `${edge}%` }} role="slider" tabIndex={0} aria-label={tr('Edge between the pictures')} aria-valuenow={Math.round(edge)}
                 onKeyDown={(e) => { if (e.key === 'ArrowLeft') setEdge(Math.max(0, edge - 2)); else if (e.key === 'ArrowRight') setEdge(Math.min(100, edge + 2)) }}><i /></div>
             </>}
           </div>

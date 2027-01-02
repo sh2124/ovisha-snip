@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, clock, thumb, useEvent, type Guide, type Item } from './api'
 import { Editor } from './Editor'
 import { GuideView } from './Guide'
+import { locale, tr, useLang } from './lang'
 import { Icon } from './Icon'
 import { Library } from './Library'
 import { SettingsView } from './Settings'
@@ -19,6 +20,7 @@ const stored = (): Tab[] => { try { return JSON.parse(localStorage.getItem('tabs
 
 /** The window with tabs. The first tab is the library and always stays. */
 export function Main() {
+  const lang = useLang()
   const [tabs, setTabs] = useState<Tab[]>([])
   const [at, setAt] = useState('home-0')
   const [info, setInfo] = useState<Record<string, { name: string; pic?: string }>>({})
@@ -29,11 +31,11 @@ export function Main() {
 
   const refresh = useCallback(async (list: Tab[]) => {
     const found = await Promise.all(list.map(async (t): Promise<[string, { name: string; pic?: string } | null]> => {
-      if (t.kind === 'settings') return [keyOf(t), { name: 'Settings' }]
+      if (t.kind === 'settings') return [keyOf(t), { name: tr('Settings') }]
       try {
-        if (t.kind === 'guide') return [keyOf(t), { name: (await call<Guide>('get_guide', { id: t.id })).title || 'Untitled guide' }]
+        if (t.kind === 'guide') return [keyOf(t), { name: (await call<Guide>('get_guide', { id: t.id })).title || tr('Untitled guide') }]
         const i = await call<Item>('get_item', { id: t.id })
-        return [keyOf(t), { name: i.kind === 'video' ? `Recording ${clock(i.ms)}` : i.kind === 'step' ? 'Guide picture' : new Date(i.created).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), pic: thumb(i) }]
+        return [keyOf(t), { name: i.kind === 'video' ? tr('Recording {0}', clock(i.ms)) : i.kind === 'step' ? tr('Guide picture') : new Date(i.created).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' }), pic: thumb(i) }]
       } catch { return [keyOf(t), null] }
     }))
     const gone = found.filter((f) => !f[1]).map((f) => f[0])
@@ -63,7 +65,7 @@ export function Main() {
     if (!ready.current) return
     refresh(tabs)
     try { localStorage.setItem('tabs', JSON.stringify(tabs)) } catch { /* The tabs are only a convenience. */ }
-  }, [tabs, refresh])
+  }, [tabs, refresh, lang])
   useEffect(() => { strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [at, tabs])
 
   const shut = useCallback(async (key: string) => {
@@ -111,7 +113,7 @@ export function Main() {
   return (
     <main className="app">
       <div className="tabs" role="tablist" ref={strip} onWheel={(e) => { strip.current!.scrollLeft += e.deltaY }}>
-        <button role="tab" className="tab first" aria-selected={at === 'home-0'} onClick={() => setAt('home-0')}><Icon name="home" size={15} />Library</button>
+        <button role="tab" className="tab first" aria-selected={at === 'home-0'} onClick={() => setAt('home-0')}><Icon name="home" size={15} />{tr('Library')}</button>
         {tabs.map((t) => {
           const key = keyOf(t), x = info[key]
           return (
@@ -121,7 +123,7 @@ export function Main() {
               onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); setDrag(key) }} onDragEnter={() => over(key)} onDragOver={(e) => e.preventDefault()} onDragEnd={() => setDrag(null)}>
               {x?.pic ? <img src={x.pic} alt="" draggable={false} /> : <Icon name={t.kind === 'settings' ? 'set' : 'guide'} size={15} />}
               <span>{x?.name ?? ''}</span>
-              <button aria-label={`Close ${x?.name ?? 'tab'}`} title="Close (Ctrl + W)" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); shut(key) }}><Icon name="x" size={12} /></button>
+              <button aria-label={tr('Close')} title={tr('Close (Ctrl + W)')} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); shut(key) }}><Icon name="x" size={12} /></button>
             </div>
           )
         })}

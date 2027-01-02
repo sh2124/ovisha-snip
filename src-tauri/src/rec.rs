@@ -836,7 +836,7 @@ pub fn start_steps(app: &AppHandle) {
                     // The second half of a double click belongs to the step that is already there.
                     if let (Some((p, right, at, name, what)), Some(s)) = (&last, steps.last_mut()) {
                         if !c.right && !right && c.at.duration_since(*at) < Duration::from_millis(500) && (p.0 - c.screen.0).abs() + (p.1 - c.screen.1).abs() < 8 {
-                            s.title = crate::guide::words(name, *what, "Double-click");
+                            s.title = crate::guide::words(crate::lang::of(&app.state::<App>().settings()), name, *what, "Double-click");
                             last = None;
                             continue;
                         }

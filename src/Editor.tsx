@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { blob, call, pic } from './api'
 import { arrow, bounds, distance, draw, FONT, noteBox, span, type ArrowStyle, type Doc, type Pt, type Shape, type Tool } from './draw'
+import { languageName, tr } from './lang'
 import { Icon, type IconName } from './Icon'
 import type { TabProps } from './Tabs'
 import { Menu } from './Menu'
-import { read } from './read'
+import { packed, read } from './read'
 import { behind, css, FILLS, layout, PLAIN, SHAPES, type Back } from './backdrop'
-import { around, nearest, pieces, secrets, tableOf, textOf, visible, type Word } from './words'
+import { around, covers, nearest, pieces, secrets, tableOf, textOf, unit, visible, type Word } from './words'
 
 type Pick = Tool | 'select' | 'crop' | 'read' | 'back'
 const TOOLS: [Pick, string, IconName][] = [['select', 'Select', 'cursor'], ['crop', 'Crop', 'crop'], ['arrow', 'Arrow', 'arrow'], ['box', 'Box', 'box'], ['pen', 'Pen', 'pen'], ['mark', 'Highlight', 'mark'], ['note', 'Note', 'note'], ['step', 'Number', 'step'], ['hide', 'Blur', 'hide'], ['read', 'Text in the picture', 'read'], ['back', 'Background', 'back2']]
@@ -47,6 +48,7 @@ export function Editor({ id, active, leaving }: TabProps) {
   const [chosen, setChosen] = useState<[number, number] | null>(null)
   const choosing = useRef(false)
   const asked = useRef(false)
+  const [hiding, setHiding] = useState(false)
   const [room, setRoom] = useState({ w: 800, h: 500 })
   const grab = useRef<{ i: number; from: Pt; pts: Pt[]; before: Doc; moved: boolean } | null>(null)
   const dirty = useRef(false)
@@ -77,6 +79,17 @@ export function Editor({ id, active, leaving }: TabProps) {
     setStatus('Reading the text')
     read(img).then((l) => { setFound(l); setStatus(l.length ? '' : 'No text found') }, (e) => { asked.current = false; setStatus(String(e)) })
   }, [tool, img])
+  /** From the Blur tool: everything private at once, without choosing words first */
+  const hideAll = async () => {
+    if (!img) return
+    setStatus('Looking for private details'); setHiding(true)
+    try {
+      const l = found ?? await read(img)
+      setFound(l); asked.current = true
+      hideNow.current(l)
+    } catch (e) { setStatus(String(e)) }
+    setHiding(false)
+  }
 
   useLayoutEffect(() => {
     const el = stage.current!
@@ -92,8 +105,7 @@ export function Editor({ id, active, leaving }: TabProps) {
   const lay = back_ && layout(back_, seen.w, seen.h)
   const outer = lay ?? { w: seen.w, h: seen.h, x: 0, y: 0, r: 0 }
   const k = Math.max(0.05, Math.min(room.w / outer.w, room.h / outer.h, seen.w < 400 ? 2 : 1))
-  // Lines and text keep a sensible size on both small and very large snips.
-  const u = Math.max(0.8, Math.min(4, Math.max(seen.w, seen.h) / 890))
+  const u = unit(seen.w, seen.h)
   const shape = doc.shapes.find((s) => s.id === sel) ?? null
   const reading = tool === 'read' && !!found
   const lines = reading ? visible(found, doc.shapes, doc.crop) : []
@@ -162,10 +174,7 @@ export function Editor({ id, active, leaving }: TabProps) {
     g.translate(l.x - Math.round(r.x), l.y - Math.round(r.y))
     draw(g, img, iw, ih, doc.shapes)
     const png = await blob(c)
-    const json = new TextEncoder().encode(JSON.stringify(doc))
-    const body = new Uint8Array(4 + json.length + png.size)
-    new DataView(body.buffer).setUint32(0, json.length, true)
-    body.set(json, 4); body.set(new Uint8Array(await png.arrayBuffer()), 4 + json.length)
+    const body = await packed(doc, png)
     dirty.current = false
     try {
       const done = await call<boolean>('save_markup', body, { headers: { 'x-id': String(id), 'x-then': then } })
@@ -192,13 +201,16 @@ export function Editor({ id, active, leaving }: TabProps) {
     call<boolean>('translate', { text: textOf(picked.length ? picked : lines), to }).then((all) => setStatus(all ? 'Opened in your browser' : 'The text is long. Its first part is in your browser'), (e) => setStatus(String(e)))
   }
   const hideWords = (l: Word[][], none: string) => {
-    const parts = l.flatMap((x) => pieces(x, 3))
+    const parts = covers(l, Math.max(0, ...doc.shapes.map((x) => x.id)) + 1, u)
     if (!parts.length) return setStatus(none)
-    const first = Math.max(0, ...doc.shapes.map((x) => x.id)) + 1
-    commit({ ...doc, shapes: [...doc.shapes, ...parts.map((w, i): Shape => { const r = around(w), p = r.h * 0.2; return { id: first + i, tool: 'hide', solid: true, ...look, w: look.w * u, u, text: '', pts: [{ x: r.x - p, y: r.y - p }, { x: r.x + r.w + p, y: r.y + r.h + p }] } })] })
+    commit({ ...doc, shapes: [...doc.shapes, ...parts] })
     setChosen(null)
     setStatus(parts.length === 1 ? '1 place hidden' : `${parts.length} places hidden`)
   }
+
+  // Reading takes a moment, and the mark-up may change meanwhile. This always sees the newest.
+  const hideNow = useRef<(l: Word[][]) => void>(() => {})
+  hideNow.current = (l) => hideWords(secrets(visible(l, doc.shapes, doc.crop)), 'No emails or long numbers found')
 
   useEffect(() => {
     if (!active) return
@@ -312,22 +324,22 @@ export function Editor({ id, active, leaving }: TabProps) {
   return (
     <div className="editor">
       <header>
-        <div className="tools" role="group" aria-label="Tools">
-          {TOOLS.map(([t, name, icon]) => <button key={t} className="icon" aria-label={name} title={`${name} (${keyOf(t)})`} aria-pressed={tool === t} onClick={() => choose(t)}><Icon name={icon} /></button>)}
+        <div className="tools" role="group" aria-label={tr('Tools')}>
+          {TOOLS.map(([t, name, icon]) => <button key={t} className="icon" aria-label={tr(name)} title={`${tr(name)} (${keyOf(t)})`} aria-pressed={tool === t} onClick={() => choose(t)}><Icon name={icon} /></button>)}
         </div>
-        <span className="status" role="status">{status}</span>
-        <button className="icon" aria-label="Undo" title="Undo (Ctrl + Z)" disabled={!past.length} onClick={back}><Icon name="undo" /></button>
-        <button className="icon" aria-label="Redo" title="Redo (Ctrl + Y)" disabled={!next.length} onClick={forward}><Icon name="redo" /></button>
-        <button className="icon" aria-label="Pin to the screen" title="Pin to the screen" disabled={!img} onClick={() => save('keep').then(() => call('pin_to_screen', { id })).catch((e) => setStatus(String(e)))}><Icon name="front" /></button>
-        <button className="pill" title="Save as a file (Ctrl + S)" disabled={!img} onClick={() => tell('file')}>Save</button>
-        <button className="pill primary" title="Copy (Ctrl + C)" disabled={!img} onClick={() => tell('copy')}>Copy</button>
+        <span className="status" role="status">{tr(status)}</span>
+        <button className="icon" aria-label={tr('Undo')} title={tr('Undo (Ctrl + Z)')} disabled={!past.length} onClick={back}><Icon name="undo" /></button>
+        <button className="icon" aria-label={tr('Redo')} title={tr('Redo (Ctrl + Y)')} disabled={!next.length} onClick={forward}><Icon name="redo" /></button>
+        <button className="icon" aria-label={tr('Pin to the screen')} title={tr('Pin to the screen')} disabled={!img} onClick={() => save('keep').then(() => call('pin_to_screen', { id })).catch((e) => setStatus(String(e)))}><Icon name="front" /></button>
+        <button className="pill" title={tr('Save as a file (Ctrl + S)')} disabled={!img} onClick={() => tell('file')}>{tr('Save')}</button>
+        <button className="pill primary" title={tr('Copy (Ctrl + C)')} disabled={!img} onClick={() => tell('copy')}>{tr('Copy')}</button>
       </header>
       <div className="stage" ref={stage}>
         {img && (
           <div className="paper" style={{ width: outer.w * k, height: outer.h * k }}>
             <canvas ref={canvas} style={{ cursor: tool === 'select' || tool === 'back' ? 'default' : tool === 'read' ? 'text' : 'crosshair' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} />
             {note && size && (
-              <textarea ref={noteRef} aria-label="Note text" placeholder="Type here" value={note.text} spellCheck={false} onBlur={doneTyping}
+              <textarea ref={noteRef} aria-label={tr('Note text')} placeholder={tr('Type here')} value={note.text} spellCheck={false} onBlur={doneTyping}
                 style={{ left: (note.pts[0].x - seen.x + outer.x) * k, top: (note.pts[0].y - seen.y + outer.y) * k, width: size.w * k + 4, height: size.h * k, padding: `${10 * note.u * k}px ${12 * note.u * k}px`, background: note.color, borderRadius: 11 * note.u * k, font: `600 ${size.size * k}px/${21 * note.u * k}px ${FONT}` }}
                 onChange={(e) => {
                   const d = { ...doc, shapes: doc.shapes.map((s) => s.id === note.id ? { ...s, text: e.target.value } : s) }
@@ -338,38 +350,43 @@ export function Editor({ id, active, leaving }: TabProps) {
         )}
         {reading && flat.length > 0 && (
           <div className="options text">
-            <button className="pill" title="Copy (Ctrl + C)" onClick={copyWords}><Icon name="copy" size={15} />{picked.length ? 'Copy selection' : 'Copy all text'}</button>
-            <button className="pill" title="Keeps rows and columns, for Excel or Word" onClick={copyTable}><Icon name="table" size={15} />Copy as table</button>
-            <Menu up label="Translate in your browser" className="pill" button={<><Icon name="globe" size={15} />Translate</>}>
-              <p>Opens Google Translate in your browser with this text.</p>
-              <div className="langs">{TRANSLATE.map(([code, name]) => <button key={code} onClick={() => translate(code)}>{name}</button>)}</div>
+            <button className="pill" title={tr('Copy (Ctrl + C)')} onClick={copyWords}><Icon name="copy" size={15} />{picked.length ? tr('Copy selection') : tr('Copy all text')}</button>
+            <button className="pill" title={tr('Keeps rows and columns, for Excel or Word')} onClick={copyTable}><Icon name="table" size={15} />{tr('Copy as table')}</button>
+            <Menu up label={tr('Translate in your browser')} className="pill" button={<><Icon name="globe" size={15} />{tr('Translate')}</>}>
+              <p>{tr('Opens Google Translate in your browser with this text.')}</p>
+              <div className="langs">{TRANSLATE.map(([code, name]) => <button key={code} onClick={() => translate(code)}>{languageName(code, name)}</button>)}</div>
             </Menu>
-            <button className="pill" title={picked.length ? 'Cover the selected words' : 'Cover emails, phone numbers and card numbers'} onClick={() => picked.length ? hideWords(picked, '') : hideWords(secrets(lines), 'No emails or long numbers found')}><Icon name="hide" size={15} />{picked.length ? 'Hide selection' : 'Hide private details'}</button>
+            <button className="pill" title={picked.length ? tr('Cover the selected words') : tr('Cover emails, phone numbers and card numbers')} onClick={() => picked.length ? hideWords(picked, '') : hideWords(secrets(lines), 'No emails or long numbers found')}><Icon name="hide" size={15} />{picked.length ? tr('Hide selection') : tr('Hide private details')}</button>
+          </div>
+        )}
+        {tool === 'hide' && !shape && img && (
+          <div className="options text">
+            <button className="pill" disabled={hiding} title={tr('Cover emails, phone numbers and card numbers')} onClick={hideAll}><Icon name="shield" size={15} />{tr('Hide emails and phone numbers')}</button>
           </div>
         )}
         {tool === 'back' && doc.back && (
           <div className="options back">
-            <div className="fills">{FILLS.map(([name]) => <button key={name} aria-label={name} title={name} aria-pressed={doc.back!.fill === name} onClick={() => dress({ fill: name })}><i style={{ background: css(name) }} /></button>)}</div>
-            <input type="range" aria-label="Space around" title="Space around" min="0.02" max="0.2" step="0.01" value={doc.back.pad} onChange={(e) => dress({ pad: Number(e.target.value) })} />
-            <button className="pill tog" aria-pressed={doc.back.round} onClick={() => dress({ round: !doc.back!.round })}>Round</button>
-            <button className="pill tog" aria-pressed={doc.back.shadow} onClick={() => dress({ shadow: !doc.back!.shadow })}>Shadow</button>
-            <Menu up label="Shape" className="pill" button={<>{SHAPES.find((x) => x[0] === doc.back!.shape)?.[1]}<Icon name="down" size={12} /></>}>
-              {SHAPES.map(([id, name]) => <button key={id} onClick={() => dress({ shape: id })}>{name}</button>)}
+            <div className="fills">{FILLS.map(([name]) => <button key={name} aria-label={tr(name)} title={tr(name)} aria-pressed={doc.back!.fill === name} onClick={() => dress({ fill: name })}><i style={{ background: css(name) }} /></button>)}</div>
+            <input type="range" aria-label={tr('Space around')} title={tr('Space around')} min="0.02" max="0.2" step="0.01" value={doc.back.pad} onChange={(e) => dress({ pad: Number(e.target.value) })} />
+            <button className="pill tog" aria-pressed={doc.back.round} onClick={() => dress({ round: !doc.back!.round })}>{tr('Round')}</button>
+            <button className="pill tog" aria-pressed={doc.back.shadow} onClick={() => dress({ shadow: !doc.back!.shadow })}>{tr('Shadow')}</button>
+            <Menu up label={tr('Shape')} className="pill" button={<>{tr(SHAPES.find((x) => x[0] === doc.back!.shape)![1])}<Icon name="down" size={12} /></>}>
+              {SHAPES.map(([id, name]) => <button key={id} onClick={() => dress({ shape: id })}>{tr(name)}</button>)}
             </Menu>
-            <button className="icon" aria-label="Remove background" title="Remove background" onClick={() => { commit({ ...doc, back: null }); setTool('select') }}><Icon name="trash" size={16} /></button>
+            <button className="icon" aria-label={tr('Remove background')} title={tr('Remove background')} onClick={() => { commit({ ...doc, back: null }); setTool('select') }}><Icon name="trash" size={16} /></button>
           </div>
         )}
         {(colors || thick || shape || (tool === 'crop' && doc.crop)) && (
           <div className="options" onPointerDown={(e) => { if (typed != null) e.preventDefault() }}>
             {kind === 'arrow' && (
-              <Menu up keep label="Arrow style" className="kind" button={<><StylePreview style={style} /><Icon name="down" size={12} /></>}>
-                {(shut) => <div className="styles">{STYLES.map(([s, name]) => <button key={s} aria-pressed={style === s} onClick={() => { change({ style: s }); shut() }}><StylePreview style={s} />{name}</button>)}</div>}
+              <Menu up keep label={tr('Arrow style')} className="kind" button={<><StylePreview style={style} /><Icon name="down" size={12} /></>}>
+                {(shut) => <div className="styles">{STYLES.map(([s, name]) => <button key={s} aria-pressed={style === s} onClick={() => { change({ style: s }); shut() }}><StylePreview style={s} />{tr(name)}</button>)}</div>}
               </Menu>
             )}
-            {colors && <div className="colors">{COLORS.map(([name, hex]) => <button key={hex} aria-label={name} title={name} aria-pressed={color === hex} onClick={() => change({ color: hex })}><i style={{ background: hex }} /></button>)}</div>}
-            {thick && <input type="range" aria-label="Thickness" title="Thickness" min="2" max="14" step="1" value={Math.round(width)} onChange={(e) => change({ w: Number(e.target.value) })} />}
-            {tool === 'crop' && doc.crop && <button className="pill" onClick={() => commit({ ...doc, crop: null })}>Remove crop</button>}
-            {shape && <button className="icon" aria-label={`Delete ${label(shape.tool).toLowerCase()}`} title="Delete (Del)" onClick={remove}><Icon name="trash" size={16} /></button>}
+            {colors && <div className="colors">{COLORS.map(([name, hex]) => <button key={hex} aria-label={tr(name)} title={tr(name)} aria-pressed={color === hex} onClick={() => change({ color: hex })}><i style={{ background: hex }} /></button>)}</div>}
+            {thick && <input type="range" aria-label={tr('Thickness')} title={tr('Thickness')} min="2" max="14" step="1" value={Math.round(width)} onChange={(e) => change({ w: Number(e.target.value) })} />}
+            {tool === 'crop' && doc.crop && <button className="pill" onClick={() => commit({ ...doc, crop: null })}>{tr('Remove crop')}</button>}
+            {shape && <button className="icon" aria-label={tr('Delete {0}', tr(label(shape.tool)).toLowerCase())} title={tr('Delete (Del)')} onClick={remove}><Icon name="trash" size={16} /></button>}
           </div>
         )}
       </div>

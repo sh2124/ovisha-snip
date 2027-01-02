@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
+import { tr } from './lang'
 
 /** How much of a slow job is done, and a guess of the time left from how fast it went so far. */
 export function useProgress() {
@@ -14,16 +15,16 @@ export type ProgressState = ReturnType<typeof useProgress>
 
 export function timeLeft(spent: number, share: number) {
   // Too early to say: the first moments are mostly starting up.
-  if (share < 0.03 || spent < 700) return 'Working out the time left'
+  if (share < 0.03 || spent < 700) return tr('Working out the time left')
   const s = Math.max(1, Math.round(spent * (1 - share) / share / 1000))
-  return s < 60 ? `About ${s} s left` : `About ${Math.round(s / 60)} min left`
+  return s < 60 ? tr('About {0} s left', s) : tr('About {0} min left', Math.round(s / 60))
 }
 
 export function Progress({ state }: { state: ProgressState }) {
   const pct = Math.round(state.done * 100)
   return (
-    <span className="progress" role="progressbar" aria-label={state.label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-      <b>{state.label}</b>
+    <span className="progress" role="progressbar" aria-label={tr(state.label)} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <b>{tr(state.label)}</b>
       <span className="track"><i style={{ width: `${pct}%` }} /></span>
       <small>{pct}% · {timeLeft(performance.now() - state.began.current, state.done)}</small>
     </span>

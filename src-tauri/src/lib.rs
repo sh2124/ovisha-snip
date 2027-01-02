@@ -6,6 +6,7 @@ mod phone;
 mod platform;
 mod fly;
 mod guide;
+mod lang;
 mod rec;
 mod record;
 mod scroll;
@@ -71,6 +72,20 @@ enum Content {
     Html(String, String),
 }
 
+/// A picture that the reader looks at before it is copied, and where its answer goes.
+struct CoverJob {
+    no: u64,
+    png: Vec<u8>,
+    answer: Option<std::sync::mpsc::Sender<R<Option<Covered>>>>,
+}
+
+/// Private details were found: what covers them, the picture with the covers on it, and how many there are.
+struct Covered {
+    shapes: String,
+    view: RgbaImage,
+    places: u32,
+}
+
 type LastCut = (Arc<RgbaImage>, Option<i64>, Option<(i32, i32)>);
 
 struct App {
@@ -101,6 +116,10 @@ struct App {
     to_read: Mutex<Vec<u8>>,
     /// A text is being read
     reading: AtomicBool,
+    /// A new snip whose private details are being looked for
+    cover: Mutex<Option<CoverJob>>,
+    /// One snip at a time is looked at
+    covering: Mutex<()>,
     fly: Mutex<Option<fly::Fly>>,
     pins: Mutex<HashMap<u32, fly::Pin>>,
     phone: Mutex<Option<phone::Phone>>,
@@ -164,7 +183,7 @@ fn window<'a>(app: &'a AppHandle, label: &str, title: &str) -> WebviewWindowBuil
 }
 
 const PANEL: (f64, f64) = (336.0, 560.0);
-const TOAST: (f64, f64) = (340.0, 80.0);
+const TOAST: (f64, f64) = (420.0, 80.0);
 
 fn helper_windows(app: &AppHandle) -> tauri::Result<()> {
     window(app, "panel", "Ovisha Snip").inner_size(PANEL.0, PANEL.1).decorations(false).resizable(false).skip_taskbar(true).always_on_top(true).build()?;
@@ -417,7 +436,7 @@ fn open_window(app: &AppHandle, label: &str, title: &str, w: f64, h: f64) -> R<(
 // ---------- capture ----------
 
 /// Keys that choose the mode while capturing.
-const MODE_KEYS: [&str; 7] = ["1", "2", "3", "4", "5", "6", "7"];
+const MODE_KEYS: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
 
 fn begin(app: &AppHandle, mode: &str, delay: u64) {
     let (app, mode) = (app.clone(), mode.to_string());
@@ -757,17 +776,45 @@ fn take_picture(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>, size: (
     let wait = at.map_or(Duration::ZERO, |(x, y)| fly::fly(app, &cut, x, y, size.0, size.1));
     let look = cut.clone();
     let code = std::thread::spawn(move || fly::qr(&look));
-    // Clipboard first: it should be ready to paste before anything else happens.
-    a.put(Content::Picture(cut.clone()))?;
     let set = a.settings();
+    // Nothing is copied before private details are covered. When nobody could look, the person decides.
+    let covered = if set.hide_private { cover(app, &cut, wait) } else { Ok(None) };
+    let (covered, unsure) = match covered {
+        Ok(c) => (c, None),
+        Err(e) => (None, Some(e)),
+    };
+    let places = covered.as_ref().map_or(0, |c| c.places);
+    let (shapes, view) = covered.map_or((None, cut.clone()), |c| (Some(c.shapes), Arc::new(c.view)));
+    // Clipboard first: it should be ready to paste before anything else happens.
+    if unsure.is_none() {
+        a.put(Content::Picture(view.clone()))?;
+    }
     let id = if set.save_snips { Some(Store::add_picture(&a.store, "snip", &cut, set.limit)?) } else { None };
-    a.current.store(id.unwrap_or(0), SeqCst);
-    *a.last_cut.lock().unwrap() = Some((cut.clone(), id, at));
-    let no = a.toast_no.load(SeqCst);
+    if let (Some(id), Some(shapes)) = (id, &shapes) {
+        a.store.lock().unwrap().save_markup(id, shapes, &view)?;
+    }
+    if unsure.is_none() {
+        a.current.store(id.unwrap_or(0), SeqCst);
+    }
+    *a.last_cut.lock().unwrap() = Some((view.clone(), id, at));
     changed(app);
+    let button = if id.is_some() { "Mark up" } else { "" };
+    if let Some(e) = unsure {
+        eprintln!("private details: {e}");
+        toast(app, Toast { title: "The snip was not copied.".into(), body: "It could not be checked for private details.".into(), id, button: button.into(), ..Default::default() }, 8);
+        return Ok(());
+    }
+    let no = a.toast_no.load(SeqCst);
     let mut body = "Press Ctrl + V to paste it.".to_string();
+    match places {
+        0 => {}
+        1 => body = "1 place hidden.".into(),
+        n => body = format!("{n} places hidden."),
+    }
     if set.save_file {
-        body = match save_to_pictures(app, &cut) {
+        let hidden = places > 0;
+        body = match save_to_pictures(app, &view) {
+            Ok(()) if hidden => body,
             Ok(()) => "Also saved in your Pictures folder.".into(),
             Err(e) => format!("The file could not be saved: {e}"),
         };
@@ -779,8 +826,63 @@ fn take_picture(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>, size: (
         return Ok(());
     }
     match code {
-        Some(c) => toast(app, code_toast(c, id), 8),
-        None => toast(app, Toast { title: "Snip copied.".into(), body, id, button: "Mark up".into(), ..Default::default() }, 5),
+        Some(c) if places == 0 => toast(app, code_toast(c, id), 8),
+        _ => toast(app, Toast { title: "Snip copied.".into(), body, id, button: button.into(), ..Default::default() }, 5),
+    }
+    Ok(())
+}
+
+/// Looks for phone numbers and emails in a new snip and covers them. The reader runs inside the clipboard window,
+/// as for `take_text`. `None` when there is nothing to cover.
+fn cover(app: &AppHandle, cut: &RgbaImage, flight: Duration) -> R<Option<Covered>> {
+    let a = app.state::<App>();
+    let _one = a.covering.lock().unwrap();
+    let mut file = std::io::Cursor::new(vec![]);
+    cut.write_to(&mut file, image::ImageFormat::Png).map_err(s)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let no = a.token.fetch_add(1, SeqCst) + 1;
+    *a.cover.lock().unwrap() = Some(CoverJob { no, png: file.into_inner(), answer: Some(tx) });
+    app.emit_to("panel", "cover", no).map_err(s)?;
+    // Most snips take a second or two. Long ones are read in parts.
+    let parts = cut.width() as u64 * cut.height() as u64 / 2_000_000;
+    let end = Instant::now() + Duration::from_secs(40 + 12 * parts);
+    let r = match rx.recv_timeout(flight + Duration::from_millis(400)) {
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            if a.session.lock().unwrap().is_none() {
+                toast(app, Toast { title: "Looking for private details".into(), body: "The snip is copied in a moment.".into(), ..Default::default() }, 150);
+            }
+            rx.recv_timeout(end.saturating_duration_since(Instant::now()))
+        }
+        r => r,
+    };
+    *a.cover.lock().unwrap() = None;
+    r.map_err(|_| "The text reader did not answer".to_string())?
+}
+
+/// The picture to look at, for the job with this number
+#[tauri::command(async)]
+fn cover_job(no: u64, a: State<App>) -> R<tauri::ipc::Response> {
+    let mut g = a.cover.lock().unwrap();
+    let job = g.as_mut().filter(|j| j.no == no).ok_or("This snip is no longer waiting")?;
+    Ok(tauri::ipc::Response::new(std::mem::take(&mut job.png)))
+}
+
+/// Headers: `x-no`, `x-places` and `x-error`. Body, when there is something to cover: as for `save_markup`.
+#[tauri::command(async)]
+fn cover_done(app: AppHandle, req: tauri::ipc::Request<'_>) -> R<()> {
+    let head = |k: &str| req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let places: u32 = head("x-places").parse().unwrap_or(0);
+    let answer = if !head("x-error").is_empty() {
+        Err(head("x-error"))
+    } else if places == 0 {
+        Ok(None)
+    } else {
+        finished(&req).map(|(shapes, view)| Some(Covered { shapes: shapes.into(), view, places }))
+    };
+    let a = app.state::<App>();
+    let mut g = a.cover.lock().unwrap();
+    if let Some(tx) = g.as_mut().filter(|j| j.no.to_string() == head("x-no")).and_then(|j| j.answer.take()) {
+        let _ = tx.send(answer);
     }
     Ok(())
 }
@@ -811,7 +913,9 @@ fn ask_where(app: &AppHandle, win: &WebviewWindow, name: &str) -> R<Option<PathB
         "pptx" => "PowerPoint presentation",
         _ => "Web page",
     };
-    let path = app.dialog().file().set_parent(win).set_title("Save").set_file_name(name).add_filter(kind, &[ext]).blocking_save_file();
+    let set = app.state::<App>().settings();
+    let tr = |t: &str| lang::tr(lang::of(&set), t);
+    let path = app.dialog().file().set_parent(win).set_title(tr("Save")).set_file_name(name).add_filter(tr(kind), &[ext]).blocking_save_file();
     path.map(|p| p.into_path().map_err(s)).transpose()
 }
 
@@ -990,14 +1094,14 @@ fn copy_item(app: AppHandle, id: i64, a: State<App>) -> R<()> {
     a.store.lock().unwrap().touch(id)?;
     changed(&app);
     hide(&app, "panel");
-    let name = match item.kind.as_str() {
-        "text" => "Text",
-        "color" => "Color",
-        "image" => "Picture",
-        "video" => "Video",
-        _ => "Snip",
+    let title = match item.kind.as_str() {
+        "text" => "Text copied.",
+        "color" => "Color copied.",
+        "image" => "Picture copied.",
+        "video" => "Video copied.",
+        _ => "Snip copied.",
     };
-    say(&app, &format!("{name} copied."), "Press Ctrl + V to paste it.");
+    say(&app, title, "Press Ctrl + V to paste it.");
     Ok(())
 }
 
@@ -1084,8 +1188,8 @@ fn copy_text(app: AppHandle, text: String) -> R<()> {
     keep_text(&app, "text", &text)
 }
 
-/// Small things the screens keep: saved replies, and the logo and color for guides.
-const KEPT: [&str; 2] = ["replies", "brand"];
+/// Small things the screens keep: saved replies, the logo and color for guides, and the text of the teleprompter.
+const KEPT: [&str; 3] = ["replies", "brand", "script"];
 
 #[tauri::command(async)]
 fn get_kept(what: String, a: State<App>) -> Option<String> {
@@ -1121,16 +1225,21 @@ fn load_markup(id: i64, a: State<App>) -> R<Option<String>> {
     st.shapes(id)
 }
 
+/// Shapes and the finished picture, from the body of a request.
+fn finished<'a>(req: &'a tauri::ipc::Request<'_>) -> R<(&'a str, RgbaImage)> {
+    let tauri::ipc::InvokeBody::Raw(body) = req.body() else { return Err("The picture did not arrive".into()) };
+    let n = body.get(..4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or("The picture did not arrive")?;
+    let shapes = body.get(4..4 + n).and_then(|b| std::str::from_utf8(b).ok()).ok_or("The picture did not arrive")?;
+    Ok((shapes, image::load_from_memory(&body[4 + n..]).map_err(s)?.to_rgba8()))
+}
+
 /// Body: 4 bytes with the length of the shapes, the shapes as JSON, then the finished PNG.
 /// Headers: `x-id`, and `x-then` = `copy` or `file`. Answers whether it was done (a save can be cancelled).
 #[tauri::command(async)]
 fn save_markup(app: AppHandle, win: WebviewWindow, req: tauri::ipc::Request<'_>) -> R<bool> {
     let head = |k: &str| req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let id: i64 = head("x-id").parse().map_err(|_| "Unknown snip")?;
-    let tauri::ipc::InvokeBody::Raw(body) = req.body() else { return Err("The picture did not arrive".into()) };
-    let n = body.get(..4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or("The picture did not arrive")?;
-    let shapes = body.get(4..4 + n).and_then(|b| std::str::from_utf8(b).ok()).ok_or("The picture did not arrive")?;
-    let view = image::load_from_memory(&body[4 + n..]).map_err(s)?.to_rgba8();
+    let (shapes, view) = finished(&req)?;
 
     let a = app.state::<App>();
     a.store.lock().unwrap().save_markup(id, shapes, &view)?;
@@ -1152,7 +1261,8 @@ fn save_markup(app: AppHandle, win: WebviewWindow, req: tauri::ipc::Request<'_>)
 
 #[tauri::command(async)]
 fn get_settings(a: State<App>) -> serde_json::Value {
-    json!({ "settings": a.settings(), "defaults": Settings::default(), "keyErrors": *a.key_errors.lock().unwrap(), "tab": *a.settings_tab.lock().unwrap() })
+    let set = a.settings();
+    json!({ "lang": lang::of(&set), "settings": set, "defaults": Settings::default(), "keyErrors": *a.key_errors.lock().unwrap(), "tab": *a.settings_tab.lock().unwrap() })
 }
 
 #[tauri::command(async)]
@@ -1185,6 +1295,11 @@ fn apply(app: &AppHandle, settings: Settings) -> R<()> {
         let menu = a.float_menu.lock().unwrap().clone();
         if let Some(m) = menu {
             let _ = m.set_checked(new.float_on);
+        }
+    }
+    if lang::of(&new) != lang::of(&old) {
+        if let Some(t) = app.tray_by_id("tray") {
+            let _ = tray_menu(app).map(|m| t.set_menu(Some(m)));
         }
     }
     if new.theme != old.theme {
@@ -1261,16 +1376,22 @@ fn shortcuts(app: &AppHandle) {
     *a.key_errors.lock().unwrap() = errors;
 }
 
-fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let item = |id: &str, t: &str| MenuItem::with_id(app, id, t, true, None::<&str>);
-    let float = CheckMenuItem::with_id(app, "float", "Floating button", true, app.state::<App>().settings().float_on, None::<&str>)?;
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let set = app.state::<App>().settings();
+    let tr = |t: &str| lang::tr(lang::of(&set), t);
+    let item = |id: &str, t: &str| MenuItem::with_id(app, id, tr(t), true, None::<&str>);
+    let float = CheckMenuItem::with_id(app, "float", tr("Floating button"), true, set.float_on, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&item("home", "Open Ovisha Snip")?, &item("area", "New snip")?, &item("record", "Record")?, &item("steps", "Make a guide from clicks")?, &item("scroll", "Scrolling capture")?, &item("text", "Copy text from screen")?, &item("pin", "Pin last snip to the screen")?, &item("panel", "Open clipboard")?, &line, &float, &item("settings", "Settings")?, &item("quit", "Quit")?])?;
     *app.state::<App>().float_menu.lock().unwrap() = Some(float);
+    Ok(menu)
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<()> {
     TrayIconBuilder::with_id("tray")
         .icon(app.default_window_icon().expect("the app has an icon").clone())
         .tooltip("Ovisha Snip")
-        .menu(&menu)
+        .menu(&tray_menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "panel" => show_panel(app),
@@ -1341,7 +1462,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            overlay_state, overlay_ready, start_capture, cancel_capture, finish_region, finish_color, list_items, copy_item, pin_item, remove_items, clear_items, undo_remove, open_editor, load_markup, text_job, text_done, add_language, language, copy_text, get_kept, set_kept, paste_reply, fly::fly_state, fly::fly_ready, fly::fly_landed, fly::use_code, fly::pin_to_screen, fly::pin_do, save_markup, get_settings,
+            overlay_state, overlay_ready, start_capture, cancel_capture, finish_region, finish_color, list_items, copy_item, pin_item, remove_items, clear_items, undo_remove, open_editor, load_markup, text_job, text_done, cover_job, cover_done, add_language, language, copy_text, get_kept, set_kept, paste_reply, fly::fly_state, fly::fly_ready, fly::fly_landed, fly::use_code, fly::pin_to_screen, fly::pin_do, save_markup, get_settings,
             set_settings, pause_keys, running_apps, take_tabs, get_item, storage, rec::choose_recording, rec::rec_state, rec::rec_do, rec::cam_do, rec::keys_size, rec::island_size, phone::phone_open, phone::phone_answer, next_unread, set_found, rec::edit_video, rec::stop_edit, folder, sort_items, edit_text, mailbox, write_email, translate, finish_measure, rec::save_video, rec::add_frame, rec::gif_start, rec::gif_frame, rec::gif_end, guide::list_guides, guide::get_guide, guide::new_guide, guide::save_guide, guide::remove_guide, guide::add_steps, guide::export_guide, guide::copy_guide, guide::open_guide, update::update_state, update::check_update, update::install_update, open_settings, do_action, open_float, drag_float, toast_state, hide_window
         ])
         .on_window_event(|w, e| {
@@ -1393,6 +1514,8 @@ pub fn run() {
                 gif: Mutex::default(),
                 to_read: Mutex::default(),
                 reading: AtomicBool::new(false),
+                cover: Mutex::default(),
+                covering: Mutex::default(),
                 fly: Mutex::default(),
                 pins: Mutex::default(),
                 phone: Mutex::default(),

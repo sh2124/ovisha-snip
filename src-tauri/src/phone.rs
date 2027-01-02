@@ -64,10 +64,15 @@ fn code(url: &str) -> Vec<String> {
     (0..q.size()).map(|y| (0..q.size()).map(|x| if q.get_module(x, y) { '1' } else { '0' }).collect()).collect()
 }
 
+/// The page for the phone, in the language of the menus
+fn page(lang: &str) -> String {
+    PAGE.replace("lang=\"en\"", &format!("lang=\"{lang}\"")).replace("/*words*/{}", &crate::lang::words_in(lang, PAGE))
+}
+
 /// Opens the door for one phone. Answers its address, also as a QR code.
-fn open(offer: impl Fn(String) + Send + Sync + 'static) -> R<Phone> {
+fn open(page: String, offer: impl Fn(String) + Send + Sync + 'static) -> R<Phone> {
     let ip = address()?;
-    let secret = secret()?;
+    let (secret, page) = (secret()?, Arc::new(page));
     let tls = tls(ip)?;
     let door = TcpListener::bind(("0.0.0.0", PORT)).or_else(|_| TcpListener::bind(("0.0.0.0", 0))).map_err(|_| "The connection for the phone could not be opened")?;
     door.set_nonblocking(true).map_err(s)?;
@@ -80,10 +85,10 @@ fn open(offer: impl Fn(String) + Send + Sync + 'static) -> R<Phone> {
         while !halt.load(SeqCst) {
             match door.accept() {
                 Ok((c, _)) if guests.load(SeqCst) < 12 => {
-                    let (tls, secret, reply, offer, guests) = (tls.clone(), secret.clone(), reply.clone(), offer.clone(), guests.clone());
+                    let (tls, secret, page, reply, offer, guests) = (tls.clone(), secret.clone(), page.clone(), reply.clone(), offer.clone(), guests.clone());
                     guests.fetch_add(1, SeqCst);
                     std::thread::spawn(move || {
-                        let _ = serve(c, tls, &secret, &reply, &*offer);
+                        let _ = serve(c, tls, &secret, &page, &reply, &*offer);
                         guests.fetch_sub(1, SeqCst);
                     });
                 }
@@ -95,7 +100,7 @@ fn open(offer: impl Fn(String) + Send + Sync + 'static) -> R<Phone> {
     Ok(Phone { stop, answer, link })
 }
 
-fn serve(c: TcpStream, tls: Arc<rustls::ServerConfig>, secret: &str, reply: &Mutex<Option<mpsc::Sender<String>>>, offer: &dyn Fn(String)) -> std::io::Result<()> {
+fn serve(c: TcpStream, tls: Arc<rustls::ServerConfig>, secret: &str, page: &str, reply: &Mutex<Option<mpsc::Sender<String>>>, offer: &dyn Fn(String)) -> std::io::Result<()> {
     let wrong = |_| std::io::Error::from(std::io::ErrorKind::InvalidData);
     c.set_nonblocking(false)?;
     c.set_read_timeout(Some(Duration::from_secs(20)))?;
@@ -126,7 +131,7 @@ fn serve(c: TcpStream, tls: Arc<rustls::ServerConfig>, secret: &str, reply: &Mut
         return say("404 Not Found", "text/plain", "Scan the code on your computer again.");
     }
     if method == "GET" {
-        return say("200 OK", "text/html", PAGE);
+        return say("200 OK", "text/html", page);
     }
     let length = head.lines().filter_map(|l| l.split_once(':')).find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<usize>().ok()).unwrap_or(0);
     if method != "POST" || length == 0 || length > LARGEST {
@@ -163,7 +168,7 @@ pub fn phone_open(app: AppHandle, a: State<App>) -> R<Link> {
     if let Some(p) = g.as_ref() {
         return Ok(p.link.clone());
     }
-    let p = open(move |sdp| drop(app.emit_to("cam", "phone", sdp)))?;
+    let p = open(page(crate::lang::of(&a.settings())), move |sdp| drop(app.emit_to("cam", "phone", sdp)))?;
     let link = p.link.clone();
     *g = Some(p);
     Ok(link)
@@ -184,7 +189,8 @@ mod tests {
 
     #[test]
     fn serves_only_with_the_secret() {
-        let Ok(p) = open(|_| {}) else { return };
+        assert!(page("mr").contains("कॅमेरा") && !page("en").contains("कॅमेरा"));
+        let Ok(p) = open(page("en"), |_| {}) else { return };
         let base = p.link.url.replace(&p.link.ip, "127.0.0.1");
         let web = reqwest::blocking::Client::builder().danger_accept_invalid_certs(true).no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
         let page = web.get(&base).send().unwrap();

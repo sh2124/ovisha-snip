@@ -25,7 +25,7 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - name: Check the screens
-        run: npx tsc --noEmit -p . && npx vite build
+        run: npm test && npx tsc --noEmit -p . && npx vite build
       - name: Test on Windows
         working-directory: src-tauri
         run: cargo test --release -- --nocapture --test-threads 1

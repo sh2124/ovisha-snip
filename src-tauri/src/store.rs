@@ -67,6 +67,10 @@ pub struct Settings {
     pub rec_script: bool,
     /// Looks for text in new pictures, so that search finds it
     pub read_pictures: bool,
+    /// Covers phone numbers and emails in every new snip before it is copied
+    pub hide_private: bool,
+    /// Language of the menus: `system`, `en`, `hi` or `mr`
+    pub ui_language: String,
 }
 
 impl Default for Settings {
@@ -100,6 +104,8 @@ impl Default for Settings {
             rec_wait: 3,
             rec_script: false,
             read_pictures: true,
+            hide_private: false,
+            ui_language: "system".into(),
         }
     }
 }

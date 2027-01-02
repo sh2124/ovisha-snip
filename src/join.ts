@@ -1,4 +1,5 @@
 import { blob, load, pic, type Item } from './api'
+import { locale, tr } from './lang'
 
 const GAP = 16
 export type Layout = 'row' | 'column' | 'grid'
@@ -50,9 +51,9 @@ export const dayKey = (t: number) => { const d = new Date(t); return `${d.getFul
 export function dayName(key: string, long?: boolean) {
   const [y, m, d] = key.split('-').map(Number), day = new Date(y, m - 1, d), now = new Date()
   const back = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - day.getTime()) / 864e5)
-  if (back === 0) return 'Today'
-  if (back === 1) return 'Yesterday'
+  if (back === 0) return tr('Today')
+  if (back === 1) return tr('Yesterday')
   const o: Intl.DateTimeFormatOptions = { weekday: long ? 'long' : 'short', day: 'numeric', month: long ? 'long' : 'short' }
   if (y !== now.getFullYear()) o.year = 'numeric'
-  return day.toLocaleDateString(undefined, o)
+  return day.toLocaleDateString(locale(), o)
 }

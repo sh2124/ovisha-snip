@@ -1,4 +1,5 @@
 import { blob, load, pic, type Guide } from './api'
+import { tr } from './lang'
 import { getBrand, NO_BRAND, type Brand } from './brand'
 
 export type FileKind = 'pdf' | 'docx' | 'pptx' | 'html'
@@ -14,7 +15,7 @@ function onColor(hex: string) {
 type Ctx = CanvasRenderingContext2D
 const FONT = '"Inter Variable", "Nirmala UI", "Segoe UI", "Noto Sans Devanagari", sans-serif'
 const INK = '#16181D', SOFT = '#5C616B', LINE = '#DADCE2'
-const NAME = (g: Guide) => g.title.trim() || 'Untitled guide'
+const NAME = (g: Guide) => g.title.trim() || tr('Untitled guide')
 
 export async function pictures(g: Guide, revs: Record<number, number>): Promise<Pics> {
   await document.fonts.load('600 15px "Inter Variable"')
@@ -98,7 +99,7 @@ export function drawSlide(c: Ctx, g: Guide, at: number, pics: Pics) {
   if (!s) return
   badge(c, at, 108, 92, 32, l)
   const wide = logo(c, l, 1340, 60, 190, 64, true)
-  const y = text(s.title || `Step ${at}`, `700 44px ${FONT}`, INK, 166, 108, 1340 - (wide ? wide + 30 : 0), 54, 2)
+  const y = text(s.title || tr('Step {0}', at), `700 44px ${FONT}`, INK, 166, 108, 1340 - (wide ? wide + 30 : 0), 54, 2)
   if (!img) { text(s.text, `400 36px ${FONT}`, SOFT, 166, y + 30, 1270, 52, 13); return }
   const side = s.text.trim() ? 430 : 0
   if (side) text(s.text, `400 28px ${FONT}`, SOFT, 80, y + 60, side - 40, 42, 15)
@@ -129,13 +130,13 @@ export function pages(g: Guide, pics: Pics): HTMLCanvasElement[] {
   g.steps.forEach((s, i) => {
     const img = s.item ? pics[s.item] : null, f = img && fit(img, W - M - X, 1150, 1.6)
     c.font = `600 38px ${FONT}`
-    let need = wrap(c, s.title || `Step ${i + 1}`, W - M - X).length * 54
+    let need = wrap(c, s.title || tr('Step {0}', i + 1), W - M - X).length * 54
     c.font = `400 32px ${FONT}`
     if (s.text.trim()) need += wrap(c, s.text, W - M - X).length * 48 + 8
     // A step and its picture stay together when they can.
     if (y + Math.min(need + (f ? f.h + 24 : 0), H - 2 * M) > H - M) page()
     badge(c, i + 1, M + 26, y + 27, 26, l)
-    text(s.title || `Step ${i + 1}`, `600 38px ${FONT}`, INK, X, 54)
+    text(s.title || tr('Step {0}', i + 1), `600 38px ${FONT}`, INK, X, 54)
     if (s.text.trim()) { y += 8; text(s.text, `400 32px ${FONT}`, SOFT, X, 48) }
     if (img && f) {
       y += 24
@@ -185,9 +186,9 @@ async function docx(g: Guide, pics: Pics): Promise<Uint8Array> {
   if (g.intro.trim()) body.push(new Paragraph({ spacing: { after: 320 }, children: runs(g.intro.trim(), { size: 24, sizeComplexScript: 24, color: '5C616B' }) }))
   for (const [i, s] of g.steps.entries()) {
     const img = s.item ? pics[s.item] : null
-    body.push(new Paragraph({ heading: HeadingLevel.HEADING_2, keepNext: !!(img || s.text.trim()), spacing: { before: 320, after: 80 }, children: runs(`${i + 1}. ${s.title.trim() || `Step ${i + 1}`}`, { size: 28, sizeComplexScript: 28, bold: true, boldComplexScript: true, color: l.color.slice(1) }) }))
+    body.push(new Paragraph({ heading: HeadingLevel.HEADING_2, keepNext: !!(img || s.text.trim()), spacing: { before: 320, after: 80 }, children: runs(`${i + 1}. ${s.title.trim() || tr('Step {0}', i + 1)}`, { size: 28, sizeComplexScript: 28, bold: true, boldComplexScript: true, color: l.color.slice(1) }) }))
     if (s.text.trim()) body.push(new Paragraph({ keepNext: !!img, spacing: { after: 120 }, children: runs(s.text.trim(), { size: 22, sizeComplexScript: 22, color: '16181D' }) }))
-    if (img) { const f = fit(img, 600, 620); body.push(new Paragraph({ spacing: { after: 160 }, children: [new ImageRun({ type: 'png', data: await bytes(await blob(copyOf(img))), transformation: { width: Math.round(f.w), height: Math.round(f.h) }, altText: { name: `Step ${i + 1}`, title: `Step ${i + 1}`, description: s.title || `Step ${i + 1}` } })] })) }
+    if (img) { const f = fit(img, 600, 620); body.push(new Paragraph({ spacing: { after: 160 }, children: [new ImageRun({ type: 'png', data: await bytes(await blob(copyOf(img))), transformation: { width: Math.round(f.w), height: Math.round(f.h) }, altText: { name: tr('Step {0}', i + 1), title: tr('Step {0}', i + 1), description: s.title || tr('Step {0}', i + 1) } })] })) }
   }
   return bytes(await Packer.toBlob(new Document({ title: NAME(g), creator: 'Ovisha Snip', sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1200, bottom: 1200, left: 1300, right: 1300 } } }, ...(l.name ? { footers: { default: new Footer({ children: [new Paragraph({ children: runs(l.name, { size: 18, sizeComplexScript: 18, color: '5C616B' }) })] }) } } : {}), children: body }] })))
 }
@@ -210,13 +211,13 @@ async function pptx(g: Guide, pics: Pics): Promise<Uint8Array> {
   g.steps.forEach((s, i) => {
     const p = d.addSlide(), img = s.item ? pics[s.item] : null, text = s.text.trim()
     p.addText(String(i + 1), { shape: d.ShapeType.ellipse, x: 0.6, y: 0.48, w: 0.56, h: 0.56, margin: 0, fontFace, fontSize: 17, bold: true, color: on, fill: { color: main }, align: 'center', valign: 'middle' })
-    p.addText(s.title.trim() || `Step ${i + 1}`, { x: 1.35, y: 0.35, w: mark ? 9.4 : 11.3, h: 0.82, margin: 0, fontFace, fontSize: 26, bold: true, color: '16181D', valign: 'middle', fit: 'shrink' })
+    p.addText(s.title.trim() || tr('Step {0}', i + 1), { x: 1.35, y: 0.35, w: mark ? 9.4 : 11.3, h: 0.82, margin: 0, fontFace, fontSize: 26, bold: true, color: '16181D', valign: 'middle', fit: 'shrink' })
     if (l.img && mark) { const f = fit(l.img, 160, 54, 4); p.addImage({ data: mark, x: 12.7 - f.w / 96, y: 0.76 - f.h / 192, w: f.w / 96, h: f.h / 96, altText: l.name || 'Logo' }) }
     const side = img && text ? 3.6 : 0
     if (text) p.addText(text, { x: img ? 0.6 : 1.35, y: 1.45, w: img ? 3.3 : 10.8, h: 5.5, margin: 0, fontFace, fontSize: img ? 16 : 20, color: '5C616B', valign: 'top', fit: 'shrink' })
     if (img) {
       const w = 12.1 - side, h = 5.6, f = fit(img, w * 96, h * 96, 2), iw = f.w / 96, ih = f.h / 96
-      p.addImage({ data: copyOf(img).toDataURL('image/png'), x: 0.6 + side + (w - iw) / 2, y: 1.4 + (h - ih) / 2, w: iw, h: ih, altText: s.title || `Step ${i + 1}` })
+      p.addImage({ data: copyOf(img).toDataURL('image/png'), x: 0.6 + side + (w - iw) / 2, y: 1.4 + (h - ih) / 2, w: iw, h: ih, altText: s.title || tr('Step {0}', i + 1) })
     }
   })
   return new Uint8Array(await d.write({ outputType: 'arraybuffer' }) as ArrayBuffer)
@@ -228,7 +229,7 @@ export function makeHtml(g: Guide, pics: Pics, part?: boolean): string {
   const l = pics.look ?? PLAIN, top = l.img ? `<p style="margin:0 0 20px"><img src="${l.logo}" width="${Math.round(fit(l.img, 190, 60, 4).w)}" alt="${esc(l.name) || 'Logo'}"></p>` : ''
   const body = top + `<h1 style="font-size:28px;margin:0 0 8px">${esc(NAME(g))}</h1>${g.intro.trim() ? `<p style="color:#5c616b;margin:0 0 24px">${esc(g.intro)}</p>` : ''}` + g.steps.map((s, i) => {
     const img = s.item ? pics[s.item] : null, w = img && Math.round(fit(img, 640, 720).w)
-    return `<h2 style="font-size:18px;margin:28px 0 6px;color:${l.color}">${i + 1}. ${esc(s.title) || `Step ${i + 1}`}</h2>${s.text.trim() ? `<p style="margin:0 0 12px">${esc(s.text)}</p>` : ''}${img ? `<p style="margin:0"><img src="${copyOf(img).toDataURL('image/png')}" width="${w}" alt="${esc(s.title)}" style="max-width:100%;height:auto;border:1px solid #dadce2"></p>` : ''}`
+    return `<h2 style="font-size:18px;margin:28px 0 6px;color:${l.color}">${i + 1}. ${esc(s.title) || tr('Step {0}', i + 1)}</h2>${s.text.trim() ? `<p style="margin:0 0 12px">${esc(s.text)}</p>` : ''}${img ? `<p style="margin:0"><img src="${copyOf(img).toDataURL('image/png')}" width="${w}" alt="${esc(s.title)}" style="max-width:100%;height:auto;border:1px solid #dadce2"></p>` : ''}`
   }).join('') + (l.name ? `<p style="margin:36px 0 0;color:#5c616b;font-size:14px">${esc(l.name)}</p>` : '')
   return part ? body : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(NAME(g))}</title></head><body style="font:16px/1.6 'Segoe UI','Nirmala UI',system-ui,sans-serif;color:#16181d;max-width:720px;margin:0 auto;padding:48px 24px">${body}</body></html>`
 }

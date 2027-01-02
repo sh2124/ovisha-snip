@@ -1,6 +1,7 @@
 import { emit } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { call, load as picture, pic, run, useEvent, type Settings, type WinRect } from './api'
+import { tr } from './lang'
 import { Icon, type IconName } from './Icon'
 
 type Mode = 'area' | 'window' | 'free' | 'scroll' | 'text' | 'color' | 'measure'
@@ -27,8 +28,8 @@ function RecSettings() {
   const save = (p: Partial<Settings>) => { const n = { ...s, ...p }; setS(n); run('set_settings', { settings: n }) }
   const wait = s.recWait ?? 3
   return <>
-    {FLAGS.map(([key, icon, name]) => <button key={key} className={s[key] ? 'icon' : 'icon out'} aria-pressed={!!s[key]} aria-label={name} title={`${name}: ${s[key] ? 'on' : 'off'}`} onClick={() => save({ [key]: !s[key] })}><Icon name={icon} /></button>)}
-    <button className={wait ? 'icon' : 'icon out'} aria-label={wait ? `Countdown of ${wait} seconds` : 'No countdown'} title={`Countdown: ${wait ? `${wait} seconds` : 'off'}`} onClick={() => save({ recWait: WAITS[(WAITS.indexOf(wait) + 1) % WAITS.length] })}>{wait ? <b>{wait}s</b> : <Icon name="timer" />}</button>
+    {FLAGS.map(([key, icon, name]) => <button key={key} className={s[key] ? 'icon' : 'icon out'} aria-pressed={!!s[key]} aria-label={tr(name)} title={s[key] ? tr('{0}: on', tr(name)) : tr('{0}: off', tr(name))} onClick={() => save({ [key]: !s[key] })}><Icon name={icon} /></button>)}
+    <button className={wait ? 'icon' : 'icon out'} aria-label={wait ? tr('Countdown of {0} seconds', wait) : tr('No countdown')} title={wait ? tr('Countdown of {0} seconds', wait) : tr('No countdown')} onClick={() => save({ recWait: WAITS[(WAITS.indexOf(wait) + 1) % WAITS.length] })}>{wait ? <b>{tr('{0} s', wait)}</b> : <Icon name="timer" />}</button>
   </>
 }
 
@@ -189,35 +190,35 @@ export function Overlay({ index }: { index: number }) {
           <span><i style={{ background: hex(at) }} />{hex(at)}</span>
         </div>
       )}
-      {video && st.screens > 1 && !st.active && !drag && mode !== 'window' && <button className={lit === index ? 'whole lit' : 'whole'} onPointerDown={(e) => e.stopPropagation()} onClick={() => screen(index)}><Icon name="full" size={22} />Record screen {index + 1}</button>}
+      {video && st.screens > 1 && !st.active && !drag && mode !== 'window' && <button className={lit === index ? 'whole lit' : 'whole'} onPointerDown={(e) => e.stopPropagation()} onClick={() => screen(index)}><Icon name="full" size={22} />{tr('Record screen {0}', index + 1)}</button>}
       {lit === index && <div className="lit" />}
       {st.active && !drag && video && (
         <div className="bar" onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onPointerEnter={() => setAt(null)}>
           <div>
-            <button className="icon" aria-label="Area" title="Record an area (1)" aria-pressed={mode === 'area'} onClick={() => choose('area')}><Icon name="area" /></button>
-            <button className="icon" aria-label="Window" title="Record one window (2)" aria-pressed={mode === 'window'} onClick={() => choose('window')}><Icon name="window" /></button>
-            {st.screens < 2 ? <button className="icon" aria-label="Full screen" title="Record the whole screen (3)" onClick={() => screen(index)}><Icon name="full" /></button>
-              : Array.from({ length: st.screens }, (_, n) => <button key={n} className="pill" title={`Record all of screen ${n + 1}`} onPointerEnter={() => emit('lit', n)} onPointerLeave={() => emit('lit', -1)} onClick={() => { emit('lit', -1); screen(n) }}>Screen {n + 1}</button>)}
+            <button className="icon" aria-label={tr('Area')} title={tr('Record an area (1)')} aria-pressed={mode === 'area'} onClick={() => choose('area')}><Icon name="area" /></button>
+            <button className="icon" aria-label={tr('Window')} title={tr('Record one window (2)')} aria-pressed={mode === 'window'} onClick={() => choose('window')}><Icon name="window" /></button>
+            {st.screens < 2 ? <button className="icon" aria-label={tr('Full screen')} title={tr('Record the whole screen (3)')} onClick={() => screen(index)}><Icon name="full" /></button>
+              : Array.from({ length: st.screens }, (_, n) => <button key={n} className="pill" title={tr('Record all of screen {0}', n + 1)} onPointerEnter={() => emit('lit', n)} onPointerLeave={() => emit('lit', -1)} onClick={() => { emit('lit', -1); screen(n) }}>{tr('Screen {0}', n + 1)}</button>)}
             <hr />
             <RecSettings />
             <hr />
-            <button className="icon" aria-label="Cancel" title="Cancel (Esc)" onClick={() => close('cancel_capture')}><Icon name="x" size={16} /></button>
+            <button className="icon" aria-label={tr('Cancel')} title={tr('Cancel (Esc)')} onClick={() => close('cancel_capture')}><Icon name="x" size={16} /></button>
           </div>
-          <p>{mode === 'window' ? 'Click the window to record' : st.screens > 1 ? 'Drag over the part to record, or choose a screen' : 'Drag over the part to record, or choose the full screen'}</p>
+          <p>{mode === 'window' ? tr('Click the window to record') : st.screens > 1 ? tr('Drag over the part to record, or choose a screen') : tr('Drag over the part to record, or choose the full screen')}</p>
         </div>
       )}
       {st.active && !drag && !video && (
         <div className="bar" onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onPointerEnter={() => setAt(null)}>
           <div>
             {MODES.map(([id, label, icon], i) => (
-              <button key={id} className="icon" aria-label={label} title={`${label} (${i + 1})`} aria-pressed={mode === id} onClick={() => choose(id)}><Icon name={icon} /></button>
+              <button key={id} className="icon" aria-label={tr(label)} title={`${tr(label)} (${i + 1})`} aria-pressed={mode === id} onClick={() => choose(id)}><Icon name={icon} /></button>
             ))}
             <hr />
-            {(delays ? [3, 5, 10].map((n) => <button key={n} className="icon" aria-label={`Wait ${n} seconds`} title={`Wait ${n} seconds`} onClick={() => close('start_capture', { mode, delay: n })}>{n}s</button>)
-              : <button className="icon" aria-label="Delay" title="Wait a few seconds first" onClick={() => setDelays(true)}><Icon name="timer" /></button>)}
-            <button className="icon" aria-label="Cancel" title="Cancel (Esc)" onClick={() => close('cancel_capture')}><Icon name="x" size={16} /></button>
+            {(delays ? [3, 5, 10].map((n) => <button key={n} className="icon" aria-label={tr('Wait {0} seconds', n)} title={tr('Wait {0} seconds', n)} onClick={() => close('start_capture', { mode, delay: n })}>{tr('{0} s', n)}</button>)
+              : <button className="icon" aria-label={tr('Delay')} title={tr('Wait a few seconds first')} onClick={() => setDelays(true)}><Icon name="timer" /></button>)}
+            <button className="icon" aria-label={tr('Cancel')} title={tr('Cancel (Esc)')} onClick={() => close('cancel_capture')}><Icon name="x" size={16} /></button>
           </div>
-          <p>{HINT[mode]}</p>
+          <p>{tr(HINT[mode])}</p>
         </div>
       )}
     </div>

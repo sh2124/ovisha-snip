@@ -1,8 +1,9 @@
 import { memo, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { ago, call, clock, isPic, keepSame, run, searchText, thumb, useEvent, useSame, type Item, type Settings } from './api'
+import { tr, useLang } from './lang'
 import { Icon } from './Icon'
 import { Switch } from './Switch'
-import { readJob, readNew } from './read'
+import { coverJob, readJob, readNew } from './read'
 import { Replies } from './Replies'
 
 type Tab = 'all' | 'pictures' | 'text' | 'pinned' | 'replies'
@@ -12,17 +13,18 @@ const seen = (i: Item) => isPic(i) || i.kind === 'video'
 
 /** One item in the list. Drawn again only when something about it changes. */
 const Row = memo(function Row({ i, now, when, act, gone }: { i: Item; now: boolean; when: string; act: (cmd: string, args: Record<string, unknown>) => void; gone: (id: number) => void }) {
+  useLang()
   return (
     <article className={now ? 'now' : ''}>
-      <button className="body" aria-label={`Copy this ${isPic(i) ? 'picture' : i.kind} again`} onClick={() => act('copy_item', { id: i.id })}>
+      <button className="body" aria-label={tr('Copy this again')} onClick={() => act('copy_item', { id: i.id })}>
         {seen(i) ? <img src={thumb(i)} alt="" loading="lazy" /> : i.kind === 'color' && <i style={{ background: i.text! }} />}
-        <span><span className="text">{isPic(i) ? `${i.w} × ${i.h}` : i.kind === 'video' ? `Recording ${clock(i.ms)}` : i.text!.slice(0, 300)}</span><small>{now ? 'Ready to paste' : when}</small></span>
+        <span><span className="text">{isPic(i) ? `${i.w} × ${i.h}` : i.kind === 'video' ? tr('Recording {0}', clock(i.ms)) : i.text!.slice(0, 300)}</span><small>{now ? tr('Ready to paste') : when}</small></span>
       </button>
       <div className="acts">
-        {seen(i) && <button className="icon" aria-label="Open" title={isPic(i) ? 'Mark up' : 'Open'} onClick={() => act('open_editor', { id: i.id })}><Icon name={isPic(i) ? 'pencil' : 'play'} size={15} /></button>}
-        {isPic(i) && <button className="icon" aria-label="Pin to the screen" title="Pin to the screen" onClick={() => act('pin_to_screen', { id: i.id })}><Icon name="front" size={15} /></button>}
-        <button className={i.pinned ? 'icon on' : 'icon'} aria-label="Always keep" title={i.pinned ? 'Do not keep' : 'Always keep'} aria-pressed={i.pinned} onClick={() => act('pin_item', { id: i.id, on: !i.pinned })}><Icon name="pin" size={15} fill={i.pinned} /></button>
-        <button className="icon remove" aria-label="Remove" title="Remove" onClick={() => gone(i.id)}><Icon name="trash" size={15} /></button>
+        {seen(i) && <button className="icon" aria-label={tr('Open')} title={isPic(i) ? tr('Mark up') : tr('Open')} onClick={() => act('open_editor', { id: i.id })}><Icon name={isPic(i) ? 'pencil' : 'play'} size={15} /></button>}
+        {isPic(i) && <button className="icon" aria-label={tr('Pin to the screen')} title={tr('Pin to the screen')} onClick={() => act('pin_to_screen', { id: i.id })}><Icon name="front" size={15} /></button>}
+        <button className={i.pinned ? 'icon on' : 'icon'} aria-label={tr('Always keep')} title={i.pinned ? tr('Do not keep') : tr('Always keep')} aria-pressed={i.pinned} onClick={() => act('pin_item', { id: i.id, on: !i.pinned })}><Icon name="pin" size={15} fill={i.pinned} /></button>
+        <button className="icon remove" aria-label={tr('Remove')} title={tr('Remove')} onClick={() => gone(i.id)}><Icon name="trash" size={15} /></button>
       </div>
     </article>
   )
@@ -53,6 +55,7 @@ export function Panel() {
   useEvent('items', later)
   useEvent('settings', later)
   useEvent('read', readJob)
+  useEvent('cover', (no) => coverJob(no as number))
   useEvent('settings', loadSet)
   useEvent('replies', () => { setTab('replies'); setQ('') })
   useEffect(() => {
@@ -85,25 +88,25 @@ export function Panel() {
   return (
     <main className="panel">
       <header>
-        <input ref={search} type="search" aria-label="Search copied text" placeholder="Search clipboard" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="icon" aria-label="Open library" title="Open library" onClick={() => run('do_action', { what: 'home' })}><Icon name="home" /></button>
-        <button className="icon" aria-label="Record" title="Record" onClick={() => run('do_action', { what: 'record' })}><Icon name="record" /></button>
-        <button className="icon primary" aria-label="New snip" title="New snip" onClick={() => run('do_action', { what: 'area' })}><Icon name="area" /></button>
+        <input ref={search} type="search" aria-label={tr('Search copied text')} placeholder={tr('Search clipboard')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="icon" aria-label={tr('Open library')} title={tr('Open library')} onClick={() => run('do_action', { what: 'home' })}><Icon name="home" /></button>
+        <button className="icon" aria-label={tr('Record')} title={tr('Record')} onClick={() => run('do_action', { what: 'record' })}><Icon name="record" /></button>
+        <button className="icon primary" aria-label={tr('New snip')} title={tr('New snip')} onClick={() => run('do_action', { what: 'area' })}><Icon name="area" /></button>
       </header>
       <nav>
-        <div className="seg">{TABS.map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
-        {tab !== 'replies' && <button className="danger" disabled={!items.length} onClick={() => call<number>('clear_items').then((n) => say(n ? 'History cleared. Pinned items are kept.' : 'Pinned items stay until you remove them.', n > 0), (e) => say(String(e)))}>Clear</button>}
+        <div className="seg">{TABS.map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{tr(label)}</button>)}</div>
+        {tab !== 'replies' && <button className="danger" disabled={!items.length} onClick={() => call<number>('clear_items').then((n) => say(n ? 'History cleared. Pinned items are kept.' : 'Pinned items stay until you remove them.', n > 0), (e) => say(String(e)))}>{tr('Clear')}</button>}
       </nav>
       <div className="list" ref={list}>
         {tab === 'replies' && <Replies find={find} say={say} />}
         {tab !== 'replies' && shown.map((i) => <Row key={i.id} i={i} now={i.id === current} when={ago(i.created)} act={act} gone={gone} />)}
-        {tab !== 'replies' && !shown.length && <p className="empty">{items.length ? 'Nothing here. Try another word or choose All.' : 'Take a snip and it will appear here, ready to paste.'}</p>}
+        {tab !== 'replies' && !shown.length && <p className="empty">{items.length ? tr('Nothing here. Try another word or choose All.') : tr('Take a snip and it will appear here, ready to paste.')}</p>}
       </div>
-      {note && <div className="dock" role="status"><span>{note.text}</span>{note.undo && <button className="pill" onClick={() => { if (typeof note.undo === 'function') note.undo(); else act('undo_remove', {}); setNote(null) }}>Undo</button>}</div>}
+      {note && <div className="dock" role="status"><span>{tr(note.text)}</span>{note.undo && <button className="pill" onClick={() => { if (typeof note.undo === 'function') note.undo(); else act('undo_remove', {}); setNote(null) }}>{tr('Undo')}</button>}</div>}
       {set && (
         <div className="allow">
-          <b>Save copied text</b>
-          <Switch label="Save copied text" on={set.saveText} flip={() => { const v = { ...set, saveText: !set.saveText }; setSet(v); act('set_settings', { settings: v }) }} />
+          <b>{tr('Save copied text')}</b>
+          <Switch label={tr('Save copied text')} on={set.saveText} flip={() => { const v = { ...set, saveText: !set.saveText }; setSet(v); act('set_settings', { settings: v }) }} />
         </div>
       )}
     </main>
