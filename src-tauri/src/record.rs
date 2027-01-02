@@ -287,17 +287,24 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (a, b) = (d.path().join("a.mp4"), d.path().join("b.mp4"));
         let c = Control::default();
-        let done = std::thread::scope(|s| {
-            s.spawn(|| {
-                std::thread::sleep(Duration::from_millis(2200));
+        let (done, stopped) = std::thread::scope(|s| {
+            let stop = s.spawn(|| {
+                // Counted from the first picture: a slow machine needs seconds to get the encoder and the sound ready.
+                let end = Instant::now() + Duration::from_secs(30);
+                while c.millis.load(SeqCst) == 0 && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                std::thread::sleep(Duration::from_millis(1700));
                 c.stop.store(true, SeqCst);
+                c.millis.load(SeqCst)
             });
             let t = Target { x: 60, y: 100, w: 401, h: 300, window: None, shift: (0, 0), full: false };
-            record(&t, &Options { mic: true, system: true, pointer: true, clicks: true, zoom: true }, &c, &a, |m| println!("no {m}"), |_, _| {}, || vec![[100, 150, 30, 30, 30]]).unwrap()
+            let done = record(&t, &Options { mic: true, system: true, pointer: true, clicks: true, zoom: true }, &c, &a, |m| println!("no {m}"), |_, _| {}, || vec![[100, 150, 30, 30, 30]]).unwrap();
+            (done, stop.join().unwrap())
         });
         println!("{} ms, {} bytes", done.millis, std::fs::metadata(&a).unwrap().len());
-        // The 2.2 seconds include getting the encoder and sound ready, which takes up to a second on slow machines.
-        assert!((1100..2700).contains(&done.millis));
+        // As long as it ran, apart from the frame that was being made when it stopped.
+        assert!(stopped >= 1500 && (stopped - 50..stopped + 1500).contains(&done.millis), "stopped at {stopped} ms, the file has {} ms", done.millis);
         assert_eq!((done.w, done.h), (400, 300));
         platform::trim(&a, &b, 400, 300, FPS, SECOND / 2, SECOND * 3 / 2).unwrap();
         assert!(std::fs::metadata(&b).unwrap().len() > 2000);
