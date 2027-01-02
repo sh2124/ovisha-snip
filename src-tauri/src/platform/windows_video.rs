@@ -65,7 +65,7 @@ pub struct Grabber {
 
 impl Grabber {
     /// `src` is the size on screen, `out` the size of the pictures.
-    pub fn new(src: (u32, u32), out: (u32, u32)) -> R<Self> {
+    pub fn new(_: [i32; 2], src: (u32, u32), out: (u32, u32), _: bool) -> R<Self> {
         unsafe {
             let screen = GetDC(None);
             let mem = CreateCompatibleDC(Some(screen));
@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn a_still_screen_is_noticed() {
         let (x, y, w, h) = (200, 200, 320, 200);
-        let mut g = Grabber::new((w, h), (w, h)).unwrap();
+        let mut g = Grabber::new([x, y], (w, h), (w, h), false).unwrap();
         let until = |g: &mut Grabber, want: bool| {
             let t = Instant::now();
             while t.elapsed() < Duration::from_secs(4) {
@@ -601,7 +601,7 @@ mod tests {
                 assert!(until(&mut g, true));
                 // A copy that starts from nothing has the newest picture of the screen for sure.
                 let px = g.grab(x, y, false, false).0.to_vec();
-                let mut new = Grabber::new((w, h), (w, h)).unwrap();
+                let mut new = Grabber::new([x, y], (w, h), (w, h), false).unwrap();
                 let right = new.grab(x, y, false, false).0.to_vec();
                 let slow = super::super::capture(x + 50, y + 50, 1, 1).unwrap();
                 let at = (50 * w as usize + 50) * 4;

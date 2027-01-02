@@ -25,6 +25,14 @@ pub const ACTIONS: [(&str, &str); 15] = [
     ("home", ""),
 ];
 
+/// Programs as each system names them. What is copied in these is never kept.
+#[cfg(windows)]
+const PASSWORD_APPS: [&str; 4] = ["1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe"];
+#[cfg(target_os = "macos")]
+const PASSWORD_APPS: [&str; 4] = ["1Password", "Bitwarden", "KeePassXC", "Passwords"];
+#[cfg(target_os = "linux")]
+const PASSWORD_APPS: [&str; 4] = ["1password", "bitwarden", "keepassxc", "secrets"];
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -82,7 +90,7 @@ impl Default for Settings {
             languages: ["eng", "hin", "mar"].map(String::from).to_vec(),
             start_with_windows: true,
             limit: 50,
-            blocked: ["1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe"].map(String::from).to_vec(),
+            blocked: PASSWORD_APPS.map(String::from).to_vec(),
             keys: ACTIONS.iter().map(|(a, k)| (a.to_string(), k.to_string())).collect(),
             float_on: true,
             float_buttons: ["record", "window", "text", "panel"].map(String::from).to_vec(),

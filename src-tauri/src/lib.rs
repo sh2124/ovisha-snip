@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use store::{Item, Settings, Store, ACTIONS};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, ShortcutState};
@@ -171,7 +171,7 @@ fn helper_windows(app: &AppHandle) -> tauri::Result<()> {
     window(app, "toast", "Ovisha Snip message").inner_size(TOAST.0, TOAST.1).decorations(false).resizable(false).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
     window(app, "float", "Ovisha Snip button").inner_size(FLOAT, FLOAT).min_inner_size(20.0, 20.0).decorations(false).resizable(cfg!(target_os = "linux")).skip_taskbar(true).always_on_top(true).transparent(true).shadow(false).focused(false).focusable(false).content_protected(true).build()?;
     fly::make_window(app)?;
-    overlays(app, app.available_monitors()?.len())
+    overlays(app, platform::monitors(app).len())
 }
 
 fn overlays(app: &AppHandle, n: usize) -> tauri::Result<()> {
@@ -197,13 +197,13 @@ fn place_float(app: &AppHandle, length: f64) -> &'static str {
     let vertical = a.settings().float_vertical;
     // Copied, never held: asking about monitors waits for the main thread, which may want the same lock.
     let at = *a.float_at.lock().unwrap();
-    let monitors = app.available_monitors().unwrap_or_default();
-    let on = |m: &&tauri::Monitor| {
+    let monitors = platform::monitors(app);
+    let on = |m: &&platform::Monitor| {
         let (p, z, half) = (m.position(), m.size(), (FLOAT * m.scale_factor() / 2.0) as i32);
         at.is_some_and(|(x, y)| (p.x..p.x + z.width as i32).contains(&(x + half)) && (p.y..p.y + z.height as i32).contains(&(y + half)))
     };
     let known = monitors.iter().find(on).cloned();
-    let Some(m) = known.clone().or_else(|| app.primary_monitor().ok().flatten()).or_else(|| monitors.first().cloned()) else { return "left" };
+    let Some(m) = known.clone().or_else(|| platform::primary_monitor(app)).or_else(|| monitors.first().cloned()) else { return "left" };
     let (area, k) = (m.work_area(), m.scale_factor());
     let size = (FLOAT * k).round() as i32;
     let (x0, y0) = (area.position.x, area.position.y);
@@ -252,12 +252,12 @@ fn open_float(app: AppHandle, length: f64) -> &'static str {
 /// `start`, then `move` for each mouse move, then `end`. Answers the direction in which it now opens.
 #[tauri::command(async)]
 fn drag_float(app: AppHandle, phase: String, a: State<App>) -> R<&'static str> {
-    let p = app.cursor_position().map_err(s)?;
-    let (cx, cy) = (p.x as i32, p.y as i32);
+    let p = platform::cursor_position(&app).ok_or("The mouse was not found")?;
+    let (cx, cy) = (p.0 as i32, p.1 as i32);
     match phase.as_str() {
         "start" => {
             let (x, y) = a.float_at.lock().unwrap().unwrap_or((cx, cy));
-            let k = app.monitor_from_point(p.x, p.y).ok().flatten().map_or(1.0, |m| m.scale_factor());
+            let k = platform::monitor_at(&app, p.0, p.1).map_or(1.0, |m| m.scale_factor());
             let (low, high) = ((12.0 * k) as i32, ((FLOAT - 12.0) * k) as i32);
             *a.float_grab.lock().unwrap() = ((cx - x).clamp(low, high), (cy - y).clamp(low, high));
         }
@@ -266,7 +266,7 @@ fn drag_float(app: AppHandle, phase: String, a: State<App>) -> R<&'static str> {
             *a.float_at.lock().unwrap() = Some((cx - gx, cy - gy));
             if phase == "move" {
                 if let Some(w) = app.get_webview_window("float") {
-                    let _ = w.set_position(PhysicalPosition::new(cx - gx, cy - gy));
+                    platform::move_to(&w, cx - gx, cy - gy);
                 }
             } else {
                 let side = place_float(&app, 0.0);
@@ -338,24 +338,19 @@ fn hide(app: &AppHandle, label: &str) -> bool {
     }
 }
 
-fn cursor_monitor(app: &AppHandle) -> Option<tauri::Monitor> {
-    let p = app.cursor_position().ok();
-    p.and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten()).or_else(|| app.primary_monitor().ok().flatten())
+fn cursor_monitor(app: &AppHandle) -> Option<platform::Monitor> {
+    platform::cursor_position(app).and_then(|p| platform::monitor_at(app, p.0, p.1)).or_else(|| platform::primary_monitor(app))
 }
 
-/// Puts a small window in the bottom right corner, above the taskbar.
+/// Puts a small window in the bottom right corner, above the taskbar. On a Mac it is the top right, where its icon and messages are.
 fn corner(app: &AppHandle, w: &WebviewWindow, width: f64, height: f64) {
     let Some(m) = cursor_monitor(app) else { return };
     let (area, k) = (m.work_area(), m.scale_factor());
     let gap = 16.0;
     let height = height.min(area.size.height as f64 / k - 2.0 * gap);
     let x = area.position.x + area.size.width as i32 - ((width + gap) * k) as i32;
-    let y = area.position.y + area.size.height as i32 - ((height + gap) * k) as i32;
-    // Twice, because moving to a monitor with another scale also changes the size.
-    for _ in 0..2 {
-        let _ = w.set_position(PhysicalPosition::new(x, y));
-        let _ = w.set_size(LogicalSize::new(width, height));
-    }
+    let y = if cfg!(target_os = "macos") { area.position.y + (gap / 2.0 * k) as i32 } else { area.position.y + area.size.height as i32 - ((height + gap) * k) as i32 };
+    platform::set_rect(w, x, y, (width * k).round() as u32, (height * k).round() as u32);
 }
 
 fn show_panel(app: &AppHandle) {
@@ -399,6 +394,8 @@ fn toast(app: &AppHandle, t: Toast, secs: u64) {
         }
     });
 }
+
+const PASTE: &str = if cfg!(target_os = "macos") { "Press ⌘ V to paste it." } else { "Press Ctrl + V to paste it." };
 
 fn say(app: &AppHandle, title: &str, body: &str) {
     toast(app, Toast { title: title.into(), body: body.into(), ..Default::default() }, 4);
@@ -445,11 +442,14 @@ fn begin(app: &AppHandle, mode: &str, delay: u64) {
 }
 
 fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
+    platform::remember_front();
     rec::drawing_off(app);
     // Windows leaves most of our own windows out of every picture, so only the others need time to go away.
     // This must be asked before hiding: Windows forgets it for as long as a window is hidden.
     let seen = |label: &str| app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false) && !platform::left_out(&w));
     let mut wait = seen("panel") | seen("float") | seen("fly");
+    // Where a system cannot leave windows out, the island goes away for the moment of the picture.
+    let island: Vec<&str> = ["rec", "script"].into_iter().filter(|l| seen(l)).collect();
     hide(app, "panel");
     hide(app, "float");
     fly::stop(app);
@@ -458,20 +458,24 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
         std::thread::sleep(Duration::from_secs(1));
     }
     a.toast_no.fetch_add(1, SeqCst);
-    wait |= seen("toast");
+    wait |= seen("toast") | !island.is_empty();
     hide(app, "toast");
+    for l in &island {
+        hide(app, l);
+    }
     if wait {
         // Let Windows finish removing our own windows from the screen.
         std::thread::sleep(Duration::from_millis(180));
     }
-    let monitors = app.available_monitors().map_err(s)?;
+    let monitors = platform::monitors(app);
     let here = cursor_monitor(app).map(|m| *m.position());
-    let mut shots = vec![];
     let took = Instant::now();
-    for m in &monitors {
-        let (p, z) = (m.position(), m.size());
-        shots.push((p.x, p.y, Arc::new(platform::capture(p.x, p.y, z.width, z.height)?)));
+    let areas: Vec<[i32; 4]> = monitors.iter().map(|m| [m.position().x, m.position().y, m.size().width as i32, m.size().height as i32]).collect();
+    let pictures = platform::freeze(&areas);
+    if !island.is_empty() {
+        show_again(app, &island);
     }
+    let shots: Vec<_> = pictures?.into_iter().zip(&areas).map(|(i, a)| (a[0], a[1], Arc::new(i))).collect();
     timing::note("freezing the screens", took.elapsed(), &format!("{} screens", shots.len()));
     if shots.is_empty() {
         return Err("No screen was found".into());
@@ -513,10 +517,7 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
     for (i, m) in monitors.iter().enumerate() {
         let label = format!("overlay-{i}");
         if let Some(w) = app.get_webview_window(&label) {
-            for _ in 0..2 {
-                let _ = w.set_position(*m.position());
-                let _ = w.set_size(*m.size());
-            }
+            platform::set_rect(&w, m.position().x, m.position().y, m.size().width, m.size().height);
             let _ = app.emit_to(&label, "capture", ());
         }
     }
@@ -538,6 +539,12 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
     Ok(())
 }
 
+fn show_again(app: &AppHandle, labels: &[&str]) {
+    for w in labels.iter().filter_map(|l| app.get_webview_window(l)) {
+        let _ = w.show();
+    }
+}
+
 /// Closes the capture screens and hands over the frozen picture.
 fn end(app: &AppHandle) -> Option<Session> {
     let ses = lift(app);
@@ -552,6 +559,9 @@ fn lift(app: &AppHandle) -> Option<Session> {
         if label.starts_with("overlay-") {
             let _ = w.hide();
         }
+    }
+    if ses.is_some() {
+        platform::give_back(app);
     }
     ses
 }
@@ -594,9 +604,8 @@ fn overlay_ready(app: AppHandle, win: WebviewWindow, index: usize, token: u64, a
         _ => return,
     };
     let _ = win.show();
-    if let Some(m) = app.available_monitors().ok().and_then(|m| m.into_iter().nth(index)) {
-        let _ = win.set_position(*m.position());
-        let _ = win.set_size(PhysicalSize::new(m.size().width, m.size().height));
+    if let Some(m) = platform::monitors(&app).into_iter().nth(index) {
+        platform::set_rect(&win, m.position().x, m.position().y, m.size().width, m.size().height);
     }
     if active {
         let _ = win.set_focus();
@@ -624,8 +633,8 @@ fn finish_region(app: AppHandle, index: usize, rect: [i32; 4], points: Option<Ve
     show_float(&app);
     let h = app.clone();
     std::thread::spawn(move || {
-        // Letting go of the keys is instant on Windows. Elsewhere it stops the animation for a moment, so it waits.
-        if cfg!(not(windows)) {
+        // Letting go of the keys is instant on Windows and a Mac. X11 stops the animation for a moment, so it waits.
+        if cfg!(target_os = "linux") {
             std::thread::sleep(fly::FLIGHT + Duration::from_millis(550));
         }
         tidy(&h, true);
@@ -682,7 +691,7 @@ fn text_done(app: AppHandle, text: String, error: String) {
         keep_text(&app, "text", &text)
     };
     match r {
-        Ok(()) => say(&app, "Text copied.", "Press Ctrl + V to paste it."),
+        Ok(()) => say(&app, "Text copied.", PASTE),
         Err(e) => say(&app, "That did not work.", &e),
     }
 }
@@ -836,13 +845,16 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("items", ());
 }
 
+/// The system counts changes of the clipboard at once. Linux tells about them a little later, so there the content is compared.
+const COUNTED: bool = cfg!(not(target_os = "linux"));
+
 /// Runs after another program changes the clipboard.
 fn clipboard_changed(app: &AppHandle) {
     let a = app.state::<App>();
     let content = {
         let mut clip = a.clip.lock().unwrap();
         let seq = platform::clip_seq();
-        if cfg!(windows) && seq == clip.own_seq {
+        if COUNTED && seq == clip.own_seq {
             return;
         }
         clip.own_seq = seq;
@@ -861,12 +873,12 @@ fn clipboard_changed(app: &AppHandle) {
                     Ok(t) if !t.is_empty() => Some(Content::Text(t)),
                     _ => b.get_image().ok().and_then(|i| RgbaImage::from_raw(i.width as u32, i.height as u32, i.bytes.into_owned())).map(|i| Content::Picture(Arc::new(i))),
                 };
-                if found.is_some() || !cfg!(windows) {
+                if found.is_some() || !COUNTED {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(40));
             }
-            if !cfg!(windows) && found == clip.last {
+            if !COUNTED && found == clip.last {
                 return;
             }
             clip.last = found.clone();
@@ -997,7 +1009,7 @@ fn copy_item(app: AppHandle, id: i64, a: State<App>) -> R<()> {
         "video" => "Video",
         _ => "Snip",
     };
-    say(&app, &format!("{name} copied."), "Press Ctrl + V to paste it.");
+    say(&app, &format!("{name} copied."), PASTE);
     Ok(())
 }
 
@@ -1258,6 +1270,11 @@ fn shortcuts(app: &AppHandle) {
             errors.insert(name.to_string(), "Another program already uses this shortcut. Choose a different one.".to_string());
         }
     }
+    let want: Vec<(&str, String)> = ACTIONS.iter().filter_map(|(name, _)| set.keys.get(*name).filter(|k| !k.is_empty()).map(|k| (*name, k.clone()))).collect();
+    // The keyboard belongs to the desktop then, so what we asked for above does not count.
+    if platform::desktop_shortcuts(&want) {
+        errors.clear();
+    }
     *a.key_errors.lock().unwrap() = errors;
 }
 
@@ -1314,6 +1331,7 @@ fn picture(app: &AppHandle, path: &str) -> Option<(&'static str, Vec<u8>)> {
 }
 
 pub fn run() {
+    platform::early();
     let hidden = std::env::args().any(|x| x == "--hidden");
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {

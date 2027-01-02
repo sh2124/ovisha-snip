@@ -116,7 +116,7 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
     let ready = Instant::now();
     let (w, h) = size(t.w, t.h);
     let full = if (w, h) == (t.w & !1, t.h & !1) { (w, h) } else { (t.w, t.h) };
-    let mut grab = Grabber::new(full, (w, h))?;
+    let mut grab = Grabber::new([t.x, t.y], full, (w, h), o.pointer)?;
     let (sound, missing) = Mixer::open(o.mic, o.system);
     if !missing.is_empty() {
         warn(&missing.join(" and "));

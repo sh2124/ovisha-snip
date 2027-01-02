@@ -42,7 +42,7 @@ pub fn fly(app: &AppHandle, img: &RgbaImage, x: i32, y: i32, w: u32, h: u32) -> 
     let set = a.settings();
     let (cx, cy) = (x as f64 + w as f64 / 2.0, y as f64 + h as f64 / 2.0);
     let at = *a.float_at.lock().unwrap();
-    let (Some(m), Some(win), true) = (app.monitor_from_point(cx, cy).ok().flatten(), app.get_webview_window("fly"), set.animate) else {
+    let (Some(m), Some(win), true) = (platform::monitor_at(app, cx, cy), app.get_webview_window("fly"), set.animate) else {
         catch(app);
         return Duration::ZERO;
     };
@@ -154,17 +154,10 @@ pub fn use_code(app: AppHandle, a: State<App>) -> R<()> {
     }
     if !is_link(&code) {
         keep_text(&app, "text", &code)?;
-        say(&app, "Text copied.", "Press Ctrl + V to paste it.");
+        say(&app, "Text copied.", PASTE);
         return Ok(());
     }
-    let mut c = if cfg!(windows) {
-        let mut c = std::process::Command::new("rundll32.exe");
-        c.arg("url.dll,FileProtocolHandler");
-        c
-    } else {
-        std::process::Command::new("xdg-open")
-    };
-    c.arg(code).spawn().map_err(s).map(|_| ())
+    platform::open_url(&code)
 }
 
 // ---------- pinned to the screen ----------
@@ -188,10 +181,10 @@ fn open_pin(app: &AppHandle, img: Arc<RgbaImage>, item: Option<i64>, spot: Optio
         n
     };
     let m = match spot {
-        Some((x, y)) => app.monitor_from_point(x as f64 + 4.0, y as f64 + 4.0).ok().flatten(),
+        Some((x, y)) => platform::monitor_at(app, x as f64 + 4.0, y as f64 + 4.0),
         None => cursor_monitor(app),
     }
-    .or_else(|| app.primary_monitor().ok().flatten())
+    .or_else(|| platform::primary_monitor(app))
     .ok_or("No screen was found")?;
     let (r, iw, ih) = (*m.work_area(), img.width() as f64, img.height() as f64);
     let (rw, rh) = (r.size.width as f64, r.size.height as f64);
@@ -271,13 +264,13 @@ pub fn pin_do(app: AppHandle, win: WebviewWindow, what: String, by: Option<f64>,
             let (iw, ih) = (img.width() as f64, img.height() as f64);
             let least = (60.0 / iw.min(ih)).min(1.0).max(90.0 / iw.max(ih));
             let k = (scale * by.unwrap_or(1.0)).clamp(least.min(1.0), 4.0_f64.min(6000.0 / iw.max(ih)).max(least.min(1.0)));
-            let (Ok(at), Ok(size)) = (win.outer_position(), win.inner_size()) else { return Ok(()) };
+            let Some([x, y, ww, wh]) = platform::rect_of(&win) else { return Ok(()) };
             let (w, h) = (iw * k, ih * k);
             if let Some(p) = a.pins.lock().unwrap().get_mut(&n) {
                 p.scale = k;
             }
             // Grows around its middle.
-            platform::place(&win, at.x + ((size.width as f64 - w) / 2.0).round() as i32, at.y + ((size.height as f64 - h) / 2.0).round() as i32, w.round() as u32, h.round() as u32);
+            platform::place(&win, x + ((ww as f64 - w) / 2.0).round() as i32, y + ((wh as f64 - h) / 2.0).round() as i32, w.round() as u32, h.round() as u32);
         }
         _ => {
             a.pins.lock().unwrap().remove(&n);

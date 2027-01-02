@@ -69,16 +69,34 @@ fn extra(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
 fn place_island(app: &AppHandle, t: &Target) {
     let Some(w) = extra(app, "rec") else { return };
     let (mx, my) = (t.x + t.w as i32 / 2, t.y + t.h as i32 / 2);
-    let Some(m) = app.monitor_from_point(mx as f64, my as f64).ok().flatten().or_else(|| app.primary_monitor().ok().flatten()) else { return };
+    let Some(m) = platform::monitor_at(app, mx as f64, my as f64).or_else(|| platform::primary_monitor(app)) else { return };
     let (area, k) = (m.work_area(), m.scale_factor());
     let (lw, lh) = *ISLAND.lock().unwrap();
     let (iw, ih) = ((lw * k).ceil() as i32, (lh * k).ceil() as i32);
     let x = area.position.x + (area.size.width as i32 - iw) / 2;
     let y = area.position.y + (8.0 * k) as i32;
+    let (x, y) = if cfg!(target_os = "linux") { beside(app, t, &m, (iw, ih), (8.0 * k) as i32).unwrap_or((x, y)) } else { (x, y) };
     platform::place(&w, x, y, iw as u32, ih as u32);
     platform::round(&w, iw, ih, ih);
     let _ = w.show();
     platform::place(&w, x, y, iw as u32, ih as u32);
+}
+
+/// A place for the island outside the recording: above it, below it, or on another screen.
+/// Linux cannot leave a window out of a video, so there it is kept away when there is room.
+fn beside(app: &AppHandle, t: &Target, m: &platform::Monitor, (w, h): (i32, i32), gap: i32) -> Option<(i32, i32)> {
+    let (p, z) = (m.work_area().position, m.work_area().size);
+    let x = (t.x + (t.w as i32 - w) / 2).clamp(p.x, (p.x + z.width as i32 - w).max(p.x));
+    let (above, below) = (t.y - h - gap, t.y + t.h as i32 + gap);
+    if above >= p.y {
+        return Some((x, above));
+    }
+    if below + h <= p.y + z.height as i32 {
+        return Some((x, below));
+    }
+    let other = platform::monitors(app).into_iter().find(|o| o.position() != m.position())?;
+    let (p, z) = (other.work_area().position, other.work_area().size);
+    Some((p.x + (z.width as i32 - w) / 2, p.y + gap))
 }
 
 /// The island page tells its size whenever what it shows changes.
@@ -96,8 +114,7 @@ pub fn island_size(app: AppHandle, w: f64, h: f64, a: State<App>) {
 /// Keeps the island above the camera and the drawing sheet.
 fn raise_island(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("rec").filter(|w| w.is_visible().unwrap_or(false)) {
-        let _ = w.set_always_on_top(false);
-        let _ = w.set_always_on_top(true);
+        platform::raise(&w);
     }
 }
 
@@ -107,11 +124,11 @@ fn place_cam(app: &AppHandle, side: f64) {
     let Some(w) = app.get_webview_window("cam") else { return };
     let Some(t) = a.rec.lock().unwrap().as_ref().map(|r| r.target.clone()) else { return };
     let mid = (t.x + t.w as i32 / 2, t.y + t.h as i32 / 2);
-    let k = app.monitor_from_point(mid.0 as f64, mid.1 as f64).ok().flatten().map_or(1.0, |m| m.scale_factor());
+    let k = platform::monitor_at(app, mid.0 as f64, mid.1 as f64).map_or(1.0, |m| m.scale_factor());
     let d = (side * k).min(t.w.min(t.h) as f64 * 0.8).max(60.0) as i32;
     let shown = w.is_visible().unwrap_or(false);
-    let (x, y) = match (shown, w.outer_position(), w.outer_size()) {
-        (true, Ok(p), Ok(z)) => (p.x + (z.width as i32 - d) / 2, p.y + (z.height as i32 - d) / 2),
+    let (x, y) = match platform::rect_of(&w).filter(|_| shown) {
+        Some([x, y, ww, wh]) => (x + (ww - d) / 2, y + (wh - d) / 2),
         _ => (t.x + (16.0 * k) as i32, t.y + t.h as i32 - d - (16.0 * k) as i32),
     };
     let (x, y) = (x.clamp(t.x, (t.x + t.w as i32 - d).max(t.x)), y.clamp(t.y, (t.y + t.h as i32 - d).max(t.y)));
@@ -147,12 +164,11 @@ fn show_script(app: &AppHandle, on: bool) {
     let Some(w) = extra(app, "script") else { return };
     if !placed {
         let t = app.state::<App>().rec.lock().unwrap().as_ref().map(|r| r.target.clone());
-        if let Some(m) = t.and_then(|t| app.monitor_from_point((t.x + t.w as i32 / 2) as f64, (t.y + t.h as i32 / 2) as f64).ok().flatten()) {
+        if let Some(m) = t.and_then(|t| platform::monitor_at(app, (t.x + t.w as i32 / 2) as f64, (t.y + t.h as i32 / 2) as f64)) {
             let (area, k) = (m.work_area(), m.scale_factor());
             let (sw, sh) = ((SCRIPT.0 * k) as i32, (SCRIPT.1 * k) as i32);
             let ih = (ISLAND.lock().unwrap().1 * k) as i32;
-            let _ = w.set_size(PhysicalSize::new(sw as u32, sh as u32));
-            let _ = w.set_position(PhysicalPosition::new(area.position.x + (area.size.width as i32 - sw) / 2, area.position.y + ih + (20.0 * k) as i32));
+            platform::set_rect(&w, area.position.x + (area.size.width as i32 - sw) / 2, area.position.y + ih + (20.0 * k) as i32, sw as u32, sh as u32);
         }
     }
     let _ = w.show();
@@ -195,8 +211,8 @@ pub fn keys_size(w: f64, h: f64) {
 fn fixed(app: &AppHandle) -> Vec<crate::zoom::Fixed> {
     let at = |label: &str| {
         let w = app.get_webview_window(label).filter(|w| w.is_visible().unwrap_or(false))?;
-        let (p, z) = (w.outer_position().ok()?, w.outer_size().ok()?);
-        Some((p.x + z.width as i32 / 2, p.y + z.height as i32 / 2, z.width.min(z.height) as i32 / 2, w.scale_factor().unwrap_or(1.0)))
+        let [x, y, ww, wh] = platform::rect_of(&w)?;
+        Some((x + ww / 2, y + wh / 2, ww.min(wh) / 2, w.scale_factor().unwrap_or(1.0)))
     };
     let mut all = vec![];
     if let Some((x, y, r, _)) = at("cam") {
@@ -227,8 +243,7 @@ fn show_ink(app: &AppHandle, t: &Target, on: bool) {
         platform::place(&w, t.x, t.y, t.w, t.h);
     }
     if let Some(w) = app.get_webview_window("cam").filter(|w| w.is_visible().unwrap_or(false)) {
-        let _ = w.set_always_on_top(false);
-        let _ = w.set_always_on_top(true);
+        platform::raise(&w);
     }
     raise_island(app);
     let _ = app.global_shortcut().on_shortcut("Escape", |app, _, e| {
@@ -260,7 +275,7 @@ fn show_keys(app: &AppHandle, t: &Target, stop: Arc<AtomicBool>) {
             std::thread::spawn(move || {
                 let Some(w) = extra(&app, "keys") else { return };
                 let mid = (t.x + t.w as i32 / 2, t.y + t.h as i32 / 2);
-                let k = app.monitor_from_point(mid.0 as f64, mid.1 as f64).ok().flatten().map_or(1.0, |m| m.scale_factor());
+                let k = platform::monitor_at(&app, mid.0 as f64, mid.1 as f64).map_or(1.0, |m| m.scale_factor());
                 let (kw, kh) = ((KEYS.0 * k) as i32, (KEYS.1 * k) as i32);
                 let _ = app.emit_to("keys", "keys", text);
                 platform::place(&w, mid.0 - kw / 2, t.y + t.h as i32 - kh - (20.0 * k) as i32, kw as u32, kh as u32);
@@ -882,7 +897,7 @@ pub fn start_steps(app: &AppHandle) {
 /// On Windows the watcher itself leaves out this app.
 fn ours(app: &AppHandle, p: (i32, i32)) -> bool {
     app.webview_windows().values().any(|w| {
-        let (Ok(at), Ok(size), true) = (w.outer_position(), w.outer_size(), w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)) else { return false };
-        p.0 >= at.x && p.1 >= at.y && p.0 < at.x + size.width as i32 && p.1 < at.y + size.height as i32
+        let (Some([x, y, ww, wh]), true) = (platform::rect_of(w), w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)) else { return false };
+        p.0 >= x && p.1 >= y && p.0 < x + ww && p.1 < y + wh
     })
 }
