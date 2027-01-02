@@ -311,7 +311,9 @@ pub fn choose_recording(app: AppHandle, index: usize, rect: [i32; 4], window: Op
         let (rw, rh) = (rect[2].min(iw - rx), rect[3].min(ih - ry));
         let shift = ses.windows.iter().find(|w| Some(w.id) == window).map_or((0, 0), |w| (x + rx - w.x, y + ry - w.y));
         let full = rx == 0 && ry == 0 && rw >= iw && rh >= ih;
-        Target { x: x + rx, y: y + ry, w: rw.max(16) as u32, h: rh.max(16) as u32, window, shift, full }
+        let k = crate::sharpness(&app, index, img.width());
+        let to = |v: i32| (v as f64 / k).round() as i32;
+        Target { x: x + to(rx), y: y + to(ry), w: to(rw).max(16) as u32, h: to(rh).max(16) as u32, window, shift, full }
     };
     let set = app.state::<App>().settings();
     let wait = if scroll { 0 } else { set.rec_wait.min(10) };

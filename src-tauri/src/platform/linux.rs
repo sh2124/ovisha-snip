@@ -477,6 +477,11 @@ pub fn open_url(url: &str) -> Result<(), String> {
 const LIST: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/";
 
+/// What to do where neither this app nor GNOME can listen for the shortcuts
+pub fn keys_note() -> &'static str {
+    if wayland() && !gnome() { "Your desktop (Wayland) does not let programs listen for shortcuts. In its own keyboard settings, add a shortcut that runs the command “ovisha-snip --do area”. Instead of area it can also be full, record, panel, text or steps." } else { "" }
+}
+
 /// Wayland has no shortcuts for programs, but GNOME can start one. So ours become shortcuts of GNOME, each of which
 /// runs `ovisha-snip --do <action>`. Answers whether that was possible.
 pub fn desktop_shortcuts(want: &[(&str, String)]) -> bool {

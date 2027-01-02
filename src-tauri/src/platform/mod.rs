@@ -191,6 +191,10 @@ pub fn desktop_shortcuts(_: &[(&str, String)]) -> bool {
 pub fn remember_front(_: &tauri::AppHandle) {}
 #[cfg(not(target_os = "macos"))]
 pub fn give_back(_: &tauri::AppHandle) {}
+#[cfg(not(target_os = "linux"))]
+pub fn keys_note() -> &'static str {
+    ""
+}
 /// Elsewhere the web view has a camera from the start.
 #[cfg(not(target_os = "linux"))]
 pub fn allow_camera(_: &tauri::Webview) {}

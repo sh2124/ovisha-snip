@@ -387,6 +387,9 @@ fn toggle_panel(app: &AppHandle) {
 fn toast(app: &AppHandle, t: Toast, secs: u64) {
     let a = app.state::<App>();
     let no = a.toast_no.fetch_add(1, SeqCst) + 1;
+    if std::env::var_os("SNIP_TRY").is_some() {
+        eprintln!("message: {} {}", t.title, t.body);
+    }
     *a.toast.lock().unwrap() = t;
     if let Some(w) = app.get_webview_window("toast") {
         let _ = app.emit_to("toast", "toast", ());
@@ -499,7 +502,8 @@ fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
     if let Some((i, rect)) = direct {
         let cut = shot::cut(&shots[i].2, rect, None).ok_or("That area is no longer on the screen")?;
         end(app);
-        return take_snip(app, cut, Some((shots[i].0 + rect[0].max(0), shots[i].1 + rect[1].max(0))));
+        let (at, size) = on_desktop(app, i, &shots[i], rect, &cut);
+        return take_picture(app, cut, Some(at), size);
     }
     let video = mode == "record";
     let mode = if video || mode == "repeat" { "area".into() } else { mode };
@@ -632,6 +636,17 @@ fn cancel_capture(app: AppHandle) {
     end(&app);
 }
 
+/// How many pixels a frozen picture has for each one that windows count with. More than 1 on an enlarged Wayland desktop.
+fn sharpness(app: &AppHandle, index: usize, width: u32) -> f64 {
+    platform::monitors(app).get(index).map_or(1.0, |m| width as f64 / m.size().width.max(1) as f64)
+}
+/// Where a part of a frozen screen is on the desktop, and how large it is there
+fn on_desktop(app: &AppHandle, index: usize, (x, y, img): &(i32, i32, Arc<RgbaImage>), rect: [i32; 4], cut: &RgbaImage) -> ((i32, i32), (u32, u32)) {
+    let k = sharpness(app, index, img.width());
+    let to = |v: f64| (v / k).round();
+    ((x + to(rect[0].max(0) as f64) as i32, y + to(rect[1].max(0) as f64) as i32), (to(cut.width() as f64) as u32, to(cut.height() as f64) as u32))
+}
+
 /// `points` is the outline of a freeform snip, in pixels of that monitor.
 #[tauri::command(async)]
 fn finish_region(app: AppHandle, index: usize, rect: [i32; 4], points: Option<Vec<[f32; 2]>>, read_text: bool) -> R<()> {
@@ -645,13 +660,14 @@ fn finish_region(app: AppHandle, index: usize, rect: [i32; 4], points: Option<Ve
         }
         tidy(&h, true);
     });
-    let (x, y, img) = ses.shots.get(index).ok_or("That screen is gone")?;
+    let shot = ses.shots.get(index).ok_or("That screen is gone")?;
+    let (x, y, img) = shot;
     if points.is_none() && !read_text {
         *app.state::<App>().last_area.lock().unwrap() = Some((*x, *y, rect));
     }
     let Some(cut) = shot::cut(img, rect, points.as_deref()) else { return Ok(()) };
-    let at = (x + rect[0].max(0), y + rect[1].max(0));
-    let r = if read_text { take_text(&app, &cut, at) } else { take_snip(&app, cut, Some(at)) };
+    let (at, size) = on_desktop(&app, index, shot, rect, &cut);
+    let r = if read_text { take_text(&app, &cut, at, size) } else { take_picture(&app, cut, Some(at), size) };
     if let Err(e) = &r {
         say(&app, "That did not work.", e);
     }
@@ -659,9 +675,9 @@ fn finish_region(app: AppHandle, index: usize, rect: [i32; 4], points: Option<Ve
 }
 
 /// The reader runs inside the clipboard window, which is always there. It answers with `text_done`.
-fn take_text(app: &AppHandle, cut: &RgbaImage, at: (i32, i32)) -> R<()> {
+fn take_text(app: &AppHandle, cut: &RgbaImage, at: (i32, i32), size: (u32, u32)) -> R<()> {
     let a = app.state::<App>();
-    let wait = fly::fly(app, cut, at.0, at.1, cut.width(), cut.height());
+    let wait = fly::fly(app, cut, at.0, at.1, size.0, size.1);
     if let Some(code) = fly::qr(cut) {
         keep_text(app, "text", &code)?;
         std::thread::sleep(wait);
@@ -758,11 +774,6 @@ fn code_toast(code: String, id: Option<i64>) -> Toast {
 }
 
 /// `at` is the place of the snip on the desktop, to start the flight there.
-fn take_snip(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>) -> R<()> {
-    let size = (cut.width(), cut.height());
-    take_picture(app, cut, at, size)
-}
-
 /// `size` is how large it was on the screen. A scrolling capture is longer than that.
 fn take_picture(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>, size: (u32, u32)) -> R<()> {
     let a = app.state::<App>();
@@ -780,7 +791,7 @@ fn take_picture(app: &AppHandle, cut: RgbaImage, at: Option<(i32, i32)>, size: (
     *a.last_cut.lock().unwrap() = Some((cut.clone(), id, at));
     let no = a.toast_no.load(SeqCst);
     changed(app);
-    let mut body = "Press Ctrl + V to paste it.".to_string();
+    let mut body = PASTE.to_string();
     if set.save_file {
         body = match save_to_pictures(app, &cut) {
             Ok(()) => "Also saved in your Pictures folder.".into(),
@@ -1170,7 +1181,7 @@ fn save_markup(app: AppHandle, win: WebviewWindow, req: tauri::ipc::Request<'_>)
 
 #[tauri::command(async)]
 fn get_settings(a: State<App>) -> serde_json::Value {
-    json!({ "settings": a.settings(), "defaults": Settings::default(), "keyErrors": *a.key_errors.lock().unwrap(), "tab": *a.settings_tab.lock().unwrap() })
+    json!({ "settings": a.settings(), "defaults": Settings::default(), "keyErrors": *a.key_errors.lock().unwrap(), "keysNote": platform::keys_note(), "tab": *a.settings_tab.lock().unwrap() })
 }
 
 #[tauri::command(async)]

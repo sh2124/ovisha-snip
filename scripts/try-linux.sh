@@ -7,7 +7,7 @@ data="$HOME/.local/share/com.ovishatech.snip"
 openbox & sleep 1
 pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink sink_name=out > /dev/null; pactl set-default-sink out
 xterm -geometry 90x30+40+300 -e top & sleep 1
-ovisha-snip > "$out/app.log" 2>&1 & pid=$!
+SNIP_TRY=1 ovisha-snip > "$out/app.log" 2>&1 & pid=$!
 see() { sleep "$2"; import -window root "$out/$1.png"; }
 drag() { xdotool mousemove 60 400 mousedown 1 mousemove 200 500 mousemove 500 650; sleep 0.3; xdotool mouseup 1; }
 see 1-home 8

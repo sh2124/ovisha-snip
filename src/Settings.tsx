@@ -45,6 +45,7 @@ export function SettingsView({ active }: { active: boolean }) {
   const [brand, setB] = useState<Brand>(NO_BRAND)
   useEffect(() => { getBrand().then(setB) }, [])
   const dress = (v: Partial<Brand>) => { const b = { ...brand, ...v }; setB(b); setFail(''); setBrand(b).catch((e) => setFail(String(e))) }
+  const [keysNote, setKeysNote] = useState('')
   const [cams, setCams] = useState<MediaDeviceInfo[]>([])
   useEffect(() => {
     if (!active || tab !== 'record' || !navigator.mediaDevices) return
@@ -55,8 +56,8 @@ export function SettingsView({ active }: { active: boolean }) {
   const update = useUpdate()
   const first = useRef(true)
   const load = useCallback(async () => {
-    const r = await call<{ settings: Settings; defaults: Settings; keyErrors: Record<string, string>; tab: Tab | '' }>('get_settings')
-    setSet(r.settings); setDefaults(r.defaults); setErrors(r.keyErrors)
+    const r = await call<{ settings: Settings; defaults: Settings; keyErrors: Record<string, string>; keysNote: string; tab: Tab | '' }>('get_settings')
+    setSet(r.settings); setDefaults(r.defaults); setErrors(r.keyErrors); setKeysNote(r.keysNote)
     if (first.current && r.tab) setTab(r.tab)
     first.current = false
   }, [])
@@ -170,6 +171,7 @@ export function SettingsView({ active }: { active: boolean }) {
         </>}
 
         {tab === 'keys' && <>
+          {keysNote && <p className="plain">{keysNote}</p>}
           {group(mac ? 'Anywhere on your Mac' : linux ? 'Anywhere on your computer' : 'Anywhere in Windows', ACTIONS.map((a) => (
             <div className="row key" key={a.id}>
               <Icon name={a.icon} />
