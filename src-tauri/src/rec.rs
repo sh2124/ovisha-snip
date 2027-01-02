@@ -898,8 +898,10 @@ pub fn start_steps(app: &AppHandle) {
 
 /// On Windows the watcher itself leaves out this app.
 fn ours(app: &AppHandle, p: (i32, i32)) -> bool {
-    app.webview_windows().values().any(|w| {
+    let inside = |x: i32, y: i32, w: i32, h: i32| p.0 >= x && p.1 >= y && p.0 < x + w && p.1 < y + h;
+    app.webview_windows().iter().any(|(label, w)| {
         let (Some([x, y, ww, wh]), true) = (platform::rect_of(w), w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)) else { return false };
-        p.0 >= x && p.1 >= y && p.0 < x + ww && p.1 < y + wh
+        // The small ones are always in front. Another program can cover the large one, and then the click was for that program.
+        inside(x, y, ww, wh) && (label != "main" || platform::windows().iter().find(|o| inside(o.x, o.y, o.w, o.h)).is_none_or(|o| w.title().is_ok_and(|t| t == o.title)))
     })
 }

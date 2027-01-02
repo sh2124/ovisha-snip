@@ -428,6 +428,8 @@ pub struct AvEncoder {
     video: Retained<AVAssetWriterInput>,
     into: Retained<AVAssetWriterInputPixelBufferAdaptor>,
     audio: Option<(Retained<AVAssetWriterInput>, CFRetained<CMFormatDescription>)>,
+    /// Sound that the writer was not ready for, and when it starts
+    waiting: (Vec<i16>, i64),
     size: (usize, usize),
     end: i64,
     path: PathBuf,
@@ -475,7 +477,7 @@ impl AvEncoder {
                 })
                 .flatten();
             writer.setShouldOptimizeForNetworkUse(true);
-            let me = Self { writer, video, into, audio, size: (w as usize, h as usize), end: 0, path: path.into() };
+            let me = Self { writer, video, into, audio, waiting: (vec![], 0), size: (w as usize, h as usize), end: 0, path: path.into() };
             if !me.writer.startWriting() {
                 return Err(me.why());
             }
@@ -501,6 +503,11 @@ impl AvEncoder {
         Ok(())
     }
     pub fn video(&mut self, nv12: &[u8], at: i64, length: i64) -> R<()> {
+        // The writer takes no more pictures while it misses the sound that goes with them.
+        while !self.waiting.0.is_empty() && !unsafe { self.video.isReadyForMoreMediaData() } && unsafe { self.writer.status() } == AVAssetWriterStatus::Writing {
+            self.audio(&[], 0)?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
         self.wait(&self.video)?;
         let (w, h) = self.size;
         autoreleasepool(|_| unsafe {
@@ -529,8 +536,16 @@ impl AvEncoder {
     }
     /// Left and right, 48 000 times a second.
     pub fn audio(&mut self, pcm: &[i16], at: i64) -> R<()> {
+        if self.waiting.0.is_empty() && !pcm.is_empty() {
+            self.waiting.1 = at;
+        }
+        self.waiting.0.extend_from_slice(pcm);
+        // Waiting here would hold up the pictures. What is left goes with the next part.
+        if self.audio.as_ref().is_some_and(|a| unsafe { a.0.isReadyForMoreMediaData() }) { self.hand_over() } else { Ok(()) }
+    }
+    fn hand_over(&mut self) -> R<()> {
+        let (pcm, at) = (std::mem::take(&mut self.waiting.0), self.waiting.1);
         let Some((input, format)) = self.audio.as_ref().filter(|_| !pcm.is_empty()) else { return Ok(()) };
-        self.wait(input)?;
         unsafe {
             let n = pcm.len() * 2;
             let mut d: *mut CMBlockBuffer = null_mut();
@@ -543,9 +558,13 @@ impl AvEncoder {
             if input.appendSampleBuffer(&b) { Ok(()) } else { Err(self.why()) }
         }
     }
-    pub fn finish(self) -> R<()> {
+    pub fn finish(mut self) -> R<()> {
         unsafe {
             self.video.markAsFinished();
+            if let Some((a, _)) = &self.audio {
+                self.wait(a)?;
+            }
+            self.hand_over()?;
             if let Some((a, _)) = &self.audio {
                 a.markAsFinished();
             }

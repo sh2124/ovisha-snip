@@ -229,7 +229,9 @@ pub fn record(t: &Target, o: &Options, c: &Control, path: &PathBuf, warn: impl F
         if with_sound {
             let want = (n + 1) * 48000 / FPS as i64 - samples;
             let pcm = sound.take(want.max(0) as usize);
+            let took = Instant::now();
             enc.audio(&pcm, samples * SECOND / 48000)?;
+            spent.encode += took.elapsed();
             samples += want.max(0);
         }
         if closed || c.stop.load(SeqCst) {
