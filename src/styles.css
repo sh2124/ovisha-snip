@@ -69,6 +69,8 @@ input[type="search"]:focus-visible { outline: 2px solid var(--mark); outline-off
 .grid { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 4px 12px 70px; display: grid; grid-template-columns: repeat(auto-fill,minmax(164px,1fr)); gap: 10px; align-content: start; grid-auto-rows: max-content; }
 .grid .empty { grid-column: 1 / -1; margin-top: 18vh; }
 .cell { position: relative; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+/* What is scrolled out of view is not laid out or painted, so a long history stays quick. */
+.cell:not(.new) { content-visibility: auto; contain-intrinsic-size: auto 164px auto 136px; }
 .cell:hover { box-shadow: 0 0 0 1px var(--edge); }
 .cell.picked { box-shadow: 0 0 0 2px var(--mark); }
 .cell .body { display: block; width: 100%; text-align: left; }
@@ -197,6 +199,7 @@ input[type="search"]:focus-visible { outline: 2px solid var(--mark); outline-off
 .danger:hover:enabled { background: var(--track); }
 .list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 2px 10px 10px; display: flex; flex-direction: column; gap: 4px; }
 .panel article { position: relative; flex-shrink: 0; background: var(--card); border-radius: 9px; box-shadow: 0 0 0 1px var(--line); }
+.panel article { content-visibility: auto; contain-intrinsic-size: auto 312px auto 52px; }
 .panel article.now { box-shadow: 0 0 0 1.5px var(--orange); }
 .panel .body { width: 100%; min-height: 50px; padding: 6px 10px 6px 6px; justify-content: flex-start; gap: 10px; text-align: left; border-radius: 9px; }
 .panel .body > img { width: 66px; height: 42px; border-radius: 5px; object-fit: contain; background: var(--face); box-shadow: 0 0 0 1px var(--line); flex-shrink: 0; }

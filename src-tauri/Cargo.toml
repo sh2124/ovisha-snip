@@ -39,6 +39,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 gif = "0.13"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18"

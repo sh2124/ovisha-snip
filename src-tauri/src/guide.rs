@@ -84,24 +84,26 @@ pub fn open_guide(app: AppHandle, id: i64) -> R<()> {
     open_tab(&app, "guide", id)
 }
 
-/// Words for a step: what to do with the thing that was clicked.
-pub fn words(name: &str, what: platform::What, verb: &str) -> String {
+/// Words for a step: what to do with the thing that was clicked. `verb` is `Click`, `Right-click` or `Double-click`.
+pub fn words(lang: &str, name: &str, what: platform::What, verb: &str) -> String {
     use platform::What::*;
     let name = name.lines().next().unwrap_or("").trim();
-    if name.is_empty() {
-        return format!("{verb} here");
-    }
     let short: String = if name.chars().count() > 60 { name.chars().take(57).collect::<String>().trim_end().to_string() + "..." } else { name.into() };
-    match what {
-        _ if verb != "Click" => format!("{verb} “{short}”"),
-        Choice => format!("Choose “{short}”"),
-        Field => format!("Click the “{short}” field"),
-        Tab => format!("Open the “{short}” tab"),
-        Link => format!("Open “{short}”"),
-        Button => format!("Click “{short}”"),
+    let form = match what {
         // A large area has the name of a whole page. That would be misleading.
-        Other => format!("{verb} here"),
-    }
+        _ if name.is_empty() && verb == "Double-click" => "Double-click here",
+        _ if name.is_empty() && verb == "Right-click" => "Right-click here",
+        _ if name.is_empty() => "Click here",
+        _ if verb == "Double-click" => "Double-click “{0}”",
+        _ if verb == "Right-click" => "Right-click “{0}”",
+        Choice => "Choose “{0}”",
+        Field => "Click the “{0}” field",
+        Tab => "Open the “{0}” tab",
+        Link => "Open “{0}”",
+        Button => "Click “{0}”",
+        Other => "Click here",
+    };
+    crate::lang::tr(lang, form).replace("{0}", &short)
 }
 
 /// A picture of the click with a ring on it. The ring can be moved or removed in mark up.
@@ -111,10 +113,10 @@ pub fn step_from(app: &AppHandle, c: &platform::Click) -> R<Step> {
     spot(&mut view, c.x as f32, c.y as f32, u);
     let shapes = json!({ "shapes": [{ "id": 1, "tool": "spot", "style": "line", "color": "#FF6A13", "w": 4.0 * u, "u": u, "text": "", "pts": [{ "x": c.x, "y": c.y }] }], "crop": null }).to_string();
     let a = app.state::<App>();
-    let st = a.store.lock().unwrap();
-    let id = st.add_picture("step", &c.img, st.settings().limit)?;
-    st.save_markup(id, &shapes, &view)?;
-    Ok(Step { title: words(&c.name, c.what, if c.right { "Right-click" } else { "Click" }), text: String::new(), item: Some(id) })
+    let set = a.settings();
+    let id = Store::add_picture(&a.store, "step", &c.img, set.limit)?;
+    a.store.lock().unwrap().save_markup(id, &shapes, &view)?;
+    Ok(Step { title: words(crate::lang::of(&set), &c.name, c.what, if c.right { "Right-click" } else { "Click" }), text: String::new(), item: Some(id) })
 }
 
 /// The same ring as `spot` in `draw.ts`.
@@ -142,13 +144,15 @@ mod tests {
 
     #[test]
     fn words_of_a_step() {
-        assert_eq!(words("Export", Button, "Click"), "Click “Export”");
-        assert_eq!(words("Save as...", Choice, "Click"), "Choose “Save as...”");
-        assert_eq!(words("नाव", Field, "Click"), "Click the “नाव” field");
-        assert_eq!(words("Report.docx", Choice, "Double-click"), "Double-click “Report.docx”");
-        assert_eq!(words("Inbox - Mail", Other, "Click"), "Click here");
-        assert_eq!(words("  ", Button, "Right-click"), "Right-click here");
-        assert!(words(&"a".repeat(200), Button, "Click").chars().count() < 70);
+        assert_eq!(words("en", "Export", Button, "Click"), "Click “Export”");
+        assert_eq!(words("en", "Save as...", Choice, "Click"), "Choose “Save as...”");
+        assert_eq!(words("en", "नाव", Field, "Click"), "Click the “नाव” field");
+        assert_eq!(words("en", "Report.docx", Choice, "Double-click"), "Double-click “Report.docx”");
+        assert_eq!(words("en", "Inbox - Mail", Other, "Click"), "Click here");
+        assert_ne!(words("mr", "Export", Button, "Click"), "Click “Export”");
+        assert!(words("mr", "Export", Button, "Click").contains("“Export”") && words("hi", "Report", Choice, "Double-click").contains("“Report”"));
+        assert_eq!(words("en", "  ", Button, "Right-click"), "Right-click here");
+        assert!(words("en", &"a".repeat(200), Button, "Click").chars().count() < 70);
     }
 
     #[test]

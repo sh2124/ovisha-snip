@@ -34,6 +34,15 @@ pub fn window_at(id: i64) -> Option<Option<(i32, i32)>> {
     }
 }
 
+/// The place that was copied, the pointer on it, and whether there is a ring around a click
+#[derive(Clone, Copy, PartialEq)]
+struct Drawn {
+    at: (i32, i32),
+    /// Which pointer, and where it is
+    pointer: Option<(isize, i32, i32)>,
+    ring: Option<(i32, i32)>,
+}
+
 /// Copies the same size of the screen again and again, without making new buffers.
 pub struct Grabber {
     screen: HDC,
@@ -44,6 +53,8 @@ pub struct Grabber {
     src: (i32, i32),
     out: (i32, i32),
     clicked: Option<Instant>,
+    /// What the last picture shows besides the screen itself. Nothing when it came the slow way.
+    drawn: Option<Drawn>,
     /// The quick way through the graphics card, when Windows allows it
     dup: Option<super::windows_dup::Dup>,
     /// When the quick way last failed, so that it is not tried on every frame
@@ -66,14 +77,30 @@ impl Grabber {
             let bmp = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut px, None, 0).map_err(why("Windows could not prepare the recording"))?;
             let old = SelectObject(mem, bmp.into());
             SetStretchBltMode(mem, HALFTONE);
-            Ok(Self { screen, mem, bmp, old, px: px as *mut u8, src: (src.0 as i32, src.1 as i32), out: (out.0 as i32, out.1 as i32), clicked: None, dup: None, failed: None, counts: (0, 0) })
+            Ok(Self { screen, mem, bmp, old, px: px as *mut u8, src: (src.0 as i32, src.1 as i32), out: (out.0 as i32, out.1 as i32), clicked: None, drawn: None, dup: None, failed: None, counts: (0, 0) })
         }
     }
 
-    /// Blue, green, red, unused for each pixel.
-    pub fn grab(&mut self, x: i32, y: i32, pointer: bool, clicks: bool) -> &[u8] {
+    /// Blue, green, red, unused for each pixel, and whether this is exactly the same picture as the last time.
+    pub fn grab(&mut self, x: i32, y: i32, pointer: bool, clicks: bool) -> (&[u8], bool) {
         unsafe {
-            if self.quick(x, y) {
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            if clicks && GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 {
+                self.clicked = Some(Instant::now());
+            }
+            // Stays a moment, so that a quick click can be seen too.
+            let ring = clicks && self.clicked.is_some_and(|t| t.elapsed().as_millis() < 250);
+            let mut c = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+            let shown = pointer && GetCursorInfo(&mut c).is_ok() && c.flags == CURSOR_SHOWING;
+            let drawn = Drawn { at: (x, y), pointer: shown.then_some((c.hCursor.0 as isize, p.x, p.y)), ring: ring.then_some((p.x, p.y)) };
+            let quick = self.quick(x, y, drawn);
+            self.drawn = quick.map(|_| drawn);
+            if quick == Some(true) {
+                self.counts.0 += 1;
+                return (std::slice::from_raw_parts(self.px, (self.out.0 * self.out.1 * 4) as usize), true);
+            }
+            if quick.is_some() {
                 self.counts.0 += 1;
             } else if self.src == self.out {
                 self.counts.1 += 1;
@@ -82,50 +109,43 @@ impl Grabber {
                 self.counts.1 += 1;
                 let _ = StretchBlt(self.mem, 0, 0, self.out.0, self.out.1, Some(self.screen), x, y, self.src.0, self.src.1, SRCCOPY | CAPTUREBLT);
             }
-            let mut p = POINT::default();
-            let _ = GetCursorPos(&mut p);
             let (px, py) = ((p.x - x) * self.out.0 / self.src.0, (p.y - y) * self.out.1 / self.src.1);
-            if clicks {
-                if GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 {
-                    self.clicked = Some(Instant::now());
-                }
-                // Stays a moment, so that a quick click can be seen too.
-                if self.clicked.is_some_and(|t| t.elapsed().as_millis() < 250) {
-                    let pen = CreatePen(PS_SOLID, 4, COLORREF(0x136AFF));
-                    let (old_pen, old_brush) = (SelectObject(self.mem, pen.into()), SelectObject(self.mem, GetStockObject(NULL_BRUSH)));
-                    let _ = Ellipse(self.mem, px - 20, py - 20, px + 20, py + 20);
-                    SelectObject(self.mem, old_pen);
-                    SelectObject(self.mem, old_brush);
-                    let _ = DeleteObject(pen.into());
-                }
+            if ring {
+                let pen = CreatePen(PS_SOLID, 4, COLORREF(0x136AFF));
+                let (old_pen, old_brush) = (SelectObject(self.mem, pen.into()), SelectObject(self.mem, GetStockObject(NULL_BRUSH)));
+                let _ = Ellipse(self.mem, px - 20, py - 20, px + 20, py + 20);
+                SelectObject(self.mem, old_pen);
+                SelectObject(self.mem, old_brush);
+                let _ = DeleteObject(pen.into());
             }
-            if pointer {
-                let mut c = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
-                if GetCursorInfo(&mut c).is_ok() && c.flags == CURSOR_SHOWING {
-                    let mut i = ICONINFO::default();
-                    if GetIconInfo(c.hCursor.into(), &mut i).is_ok() {
-                        let _ = DrawIconEx(self.mem, px - i.xHotspot as i32, py - i.yHotspot as i32, c.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
-                        let _ = DeleteObject(i.hbmMask.into());
-                        let _ = DeleteObject(i.hbmColor.into());
-                    }
+            if shown {
+                let mut i = ICONINFO::default();
+                if GetIconInfo(c.hCursor.into(), &mut i).is_ok() {
+                    let _ = DrawIconEx(self.mem, px - i.xHotspot as i32, py - i.yHotspot as i32, c.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
+                    let _ = DeleteObject(i.hbmMask.into());
+                    let _ = DeleteObject(i.hbmColor.into());
                 }
             }
             let _ = GdiFlush();
-            std::slice::from_raw_parts(self.px, (self.out.0 * self.out.1 * 4) as usize)
+            (std::slice::from_raw_parts(self.px, (self.out.0 * self.out.1 * 4) as usize), false)
         }
     }
 }
 
 impl Grabber {
-    /// Copies through the graphics card into the picture. False when the slow way has to do it.
-    fn quick(&mut self, x: i32, y: i32) -> bool {
+    /// Copies through the graphics card into the picture. `None` when the slow way has to do it,
+    /// and true when nothing changed, so that the last picture is still right.
+    fn quick(&mut self, x: i32, y: i32, drawn: Drawn) -> Option<bool> {
         if self.src != self.out || std::env::var_os("SNIP_GDI").is_some() {
-            return false;
+            return None;
         }
         let (w, h) = (self.out.0 as u32, self.out.1 as u32);
         // A window that moved to another screen needs a copy of that screen.
         if self.dup.as_ref().is_some_and(|d| !d.fits(x, y)) {
             self.dup = None;
+        }
+        if self.dup.is_none() {
+            self.drawn = None;
         }
         if self.dup.is_none() && self.failed.is_none_or(|t| t.elapsed().as_secs() >= 2) {
             match super::windows_dup::Dup::new(x, y, w, h) {
@@ -136,18 +156,24 @@ impl Grabber {
                 }
             }
         }
-        let Some(d) = self.dup.as_mut() else { return false };
+        let d = self.dup.as_mut()?;
         unsafe {
             let _ = GdiFlush();
             let out = std::slice::from_raw_parts_mut(self.px, (w * h * 4) as usize);
-            if let Err(e) = d.grab(x, y, out) {
-                crate::timing::note("screen copy", std::time::Duration::ZERO, &e);
-                self.dup = None;
-                self.failed = Some(Instant::now());
-                return false;
+            let same = d.look().and_then(|news| {
+                let same = !news && self.drawn == Some(drawn);
+                if same { Ok(true) } else { d.read(x, y, out).map(|_| false) }
+            });
+            match same {
+                Ok(same) => Some(same),
+                Err(e) => {
+                    crate::timing::note("screen copy", std::time::Duration::ZERO, &e);
+                    self.dup = None;
+                    self.failed = Some(Instant::now());
+                    None
+                }
             }
         }
-        true
     }
 }
 
@@ -513,6 +539,77 @@ impl Reader {
                 let _ = buf.Unlock();
                 return Ok(Some(out));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use windows::core::w;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+
+    /// A still screen is not copied again, and a change on it is never missed.
+    #[test]
+    fn a_still_screen_is_noticed() {
+        let (x, y, w, h) = (200, 200, 320, 200);
+        let mut g = Grabber::new((w, h), (w, h)).unwrap();
+        let until = |g: &mut Grabber, want: bool| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(4) {
+                if g.grab(x, y, false, false).1 == want {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            false
+        };
+        g.grab(x, y, false, false);
+        if g.dup.is_none() {
+            return println!("the quick copy is not available here");
+        }
+        assert!(until(&mut g, true), "a still screen counts as the same");
+        // Another place is another picture, also when the screen is still.
+        assert!(!g.grab(x + 8, y, false, false).1);
+        assert!(until(&mut g, true));
+        unsafe {
+            let m = GetModuleHandleW(None).unwrap();
+            let win = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("STATIC"), w!("change"), WS_POPUP | WS_VISIBLE, x, y, 300, 150, None, None, Some(m.into()), None).unwrap();
+            let pump = || {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            };
+            pump();
+            assert!(until(&mut g, false), "the new window is noticed");
+            for color in [0x3090F0, 0x20C040, 0xE04020] {
+                let dc = GetDC(Some(win));
+                let brush = CreateSolidBrush(COLORREF(color));
+                FillRect(dc, &RECT { left: 0, top: 0, right: 300, bottom: 150 }, brush);
+                let _ = GdiFlush();
+                let _ = DeleteObject(brush.into());
+                ReleaseDC(Some(win), dc);
+                pump();
+                // As in a recording that goes on: a look for each frame, and the change is there soon.
+                std::thread::sleep(Duration::from_millis(200));
+                for _ in 0..3 {
+                    g.grab(x, y, false, false);
+                    std::thread::sleep(Duration::from_millis(33));
+                }
+                assert!(until(&mut g, true));
+                // A copy that starts from nothing has the newest picture of the screen for sure.
+                let px = g.grab(x, y, false, false).0.to_vec();
+                let mut new = Grabber::new((w, h), (w, h)).unwrap();
+                let right = new.grab(x, y, false, false).0.to_vec();
+                let slow = super::super::capture(x + 50, y + 50, 1, 1).unwrap();
+                let at = (50 * w as usize + 50) * 4;
+                println!("color {color:06x}: kept {:?}, new copy {:?}, GDI {:?}", &px[at..at + 3], &right[at..at + 3], slow.as_raw());
+                let same = right.chunks_exact(4).zip(px.chunks_exact(4)).filter(|(a, b)| a[..3] == b[..3]).count();
+                assert!(same as f64 >= (w * h) as f64 * 0.98, "{same} of {} pixels match", w * h);
+            }
+            let _ = DestroyWindow(win);
         }
     }
 }

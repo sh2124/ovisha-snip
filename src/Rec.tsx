@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { call, clock, run, useEvent } from './api'
+import { locale, tr } from './lang'
 import { Icon } from './Icon'
 
 type Stage = 'ready' | 'count' | 'on' | 'steps' | 'scroll' | 'saving'
@@ -49,39 +50,39 @@ export function Island() {
   }, [look])
   if (!st) return null
   const go = (what: string) => run('rec_do', { what })
-  const tog = (what: 'cam' | 'script', icon: 'cam' | 'script', name: string) => <button className={st[what] ? 'icon' : 'icon out'} aria-pressed={st[what]} aria-label={name} title={`${name}: ${st[what] ? 'on' : 'off'}`} onClick={() => go(what)}><Icon name={icon} /></button>
+  const tog = (what: 'cam' | 'script', icon: 'cam' | 'script', name: string) => <button className={st[what] ? 'icon' : 'icon out'} aria-pressed={st[what]} aria-label={name} title={st[what] ? tr('{0}: on', name) : tr('{0}: off', name)} onClick={() => go(what)}><Icon name={icon} /></button>
   return (
     <div className="island" ref={box} key={look}>
       {st.stage === 'count' ? <>
         <strong key={st.wait}>{st.wait}</strong>
-        <span>Recording starts</span>
-        <button className="pill" onClick={() => go('start')}>Start now</button>
-        <button className="icon" aria-label="Cancel" title="Cancel" onClick={() => go('cancel')}><Icon name="x" size={15} /></button>
+        <span>{tr('Recording starts')}</span>
+        <button className="pill" onClick={() => go('start')}>{tr('Start now')}</button>
+        <button className="icon" aria-label={tr('Cancel')} title={tr('Cancel')} onClick={() => go('cancel')}><Icon name="x" size={15} /></button>
       </> : st.stage === 'steps' ? <>
-        <i className={st.paused ? 'dot idle' : 'dot'} />{st.frames > 0 && <b className="count">{st.frames === 1 ? '1 step' : `${st.frames} steps`}</b>}
-        <span>{st.paused ? 'Paused' : st.frames ? '' : 'Do your task now'}</span>
-        <button className="icon" aria-label={st.paused ? 'Continue' : 'Pause'} title={st.paused ? 'Continue' : 'Pause. Clicks are not captured then'} onClick={() => go('pause')}><Icon name={st.paused ? 'play' : 'pause'} /></button>
-        <button className="icon" aria-label="Cancel" title="Cancel without a guide" onClick={() => go('cancel')}><Icon name="x" size={15} /></button>
-        <button className="end done" aria-label="Done" title="Open the finished guide" onClick={() => go('stop')}><Icon name="check" size={14} />Done</button>
+        <i className={st.paused ? 'dot idle' : 'dot'} />{st.frames > 0 && <b className="count">{st.frames === 1 ? tr('1 step') : tr('{0} steps', st.frames)}</b>}
+        <span>{st.paused ? tr('Paused') : st.frames ? '' : tr('Do your task now')}</span>
+        <button className="icon" aria-label={st.paused ? tr('Continue') : tr('Pause')} title={st.paused ? tr('Continue') : tr('Pause. Clicks are not captured then')} onClick={() => go('pause')}><Icon name={st.paused ? 'play' : 'pause'} /></button>
+        <button className="icon" aria-label={tr('Cancel')} title={tr('Cancel without a guide')} onClick={() => go('cancel')}><Icon name="x" size={15} /></button>
+        <button className="end done" aria-label={tr('Done')} title={tr('Open the finished guide')} onClick={() => go('stop')}><Icon name="check" size={14} />{tr('Done')}</button>
       </> : st.stage === 'scroll' ? <>
-        <i className="dot" /><span>{st.frames ? `${st.frames.toLocaleString()} pixels long` : 'Scrolling. Leave the mouse still'}</span>
-        <button className="icon" aria-label="Cancel" title="Cancel" onClick={() => go('cancel')}><Icon name="x" size={15} /></button>
-        <button className="end done" aria-label="Done" title="That is enough (Esc)" onClick={() => go('stop')}><Icon name="check" size={14} />Done</button>
+        <i className="dot" /><span>{st.frames ? tr('{0} pixels long', st.frames.toLocaleString(locale())) : tr('Scrolling. Leave the mouse still')}</span>
+        <button className="icon" aria-label={tr('Cancel')} title={tr('Cancel')} onClick={() => go('cancel')}><Icon name="x" size={15} /></button>
+        <button className="end done" aria-label={tr('Done')} title={tr('That is enough (Esc)')} onClick={() => go('stop')}><Icon name="check" size={14} />{tr('Done')}</button>
       </> : st.stage === 'on' && st.draw ? <>
-        <button className="icon" aria-label="Pen" title="Pen" aria-pressed={st.draw === 'pen'} onClick={() => go('pen')}><Icon name="pen" /></button>
-        <button className="icon" aria-label="Arrow" title="Arrow" aria-pressed={st.draw === 'arrow'} onClick={() => go('arrow')}><Icon name="arrow" /></button>
-        <div className="colors">{INKS.map(([name, hex]) => <button key={hex} aria-label={name} title={name} aria-pressed={st.ink === hex} onClick={() => go(hex)}><i style={{ background: hex }} /></button>)}</div>
-        <button className="icon" aria-label="Clear the drawing" title="Clear the drawing" onClick={() => go('wipe')}><Icon name="wipe" /></button>
-        <button className="end done" title="Stop drawing. Clicks reach your programs again (Esc or right-click)" onClick={() => go('nodraw')}><Icon name="check" size={14} />Done</button>
-      </> : st.stage === 'saving' ? <><i className="dot idle" /><span>Saving</span></> : <>
+        <button className="icon" aria-label={tr('Pen')} title={tr('Pen')} aria-pressed={st.draw === 'pen'} onClick={() => go('pen')}><Icon name="pen" /></button>
+        <button className="icon" aria-label={tr('Arrow')} title={tr('Arrow')} aria-pressed={st.draw === 'arrow'} onClick={() => go('arrow')}><Icon name="arrow" /></button>
+        <div className="colors">{INKS.map(([name, hex]) => <button key={hex} aria-label={tr(name)} title={tr(name)} aria-pressed={st.ink === hex} onClick={() => go(hex)}><i style={{ background: hex }} /></button>)}</div>
+        <button className="icon" aria-label={tr('Clear the drawing')} title={tr('Clear the drawing')} onClick={() => go('wipe')}><Icon name="wipe" /></button>
+        <button className="end done" title={tr('Stop drawing. Clicks reach your programs again (Esc or right-click)')} onClick={() => go('nodraw')}><Icon name="check" size={14} />{tr('Done')}</button>
+      </> : st.stage === 'saving' ? <><i className="dot idle" /><span>{tr('Saving')}</span></> : <>
         <i className={st.paused ? 'dot idle' : 'dot'} /><b>{clock(st.ms)}</b>
-        {(st.frames > seen || st.note || st.paused) && <span className="note">{st.frames > seen ? 'Saved' : st.paused ? 'Paused' : st.note}</span>}
-        <button className="icon" aria-label={st.paused ? 'Continue' : 'Pause'} title={st.paused ? 'Continue' : 'Pause'} onClick={() => go('pause')}><Icon name={st.paused ? 'play' : 'pause'} /></button>
-        <button className="icon" aria-label="Snip" title="Take a snip. The recording goes on" onClick={() => go('snip')}><Icon name="area" /></button>
-        <button className="icon" aria-label="Draw on the screen" title="Draw on the screen" onClick={() => go('pen')}><Icon name="pencil" /></button>
-        {tog('cam', 'cam', 'Camera')}
-        {tog('script', 'script', 'Teleprompter')}
-        <button className="end" aria-label="Stop" title="Stop and save" onClick={() => go('stop')}><Icon name="stop" size={14} fill />Stop</button>
+        {(st.frames > seen || st.note || st.paused) && <span className="note">{st.frames > seen ? tr('Saved') : st.paused ? tr('Paused') : tr(st.note)}</span>}
+        <button className="icon" aria-label={st.paused ? tr('Continue') : tr('Pause')} title={st.paused ? tr('Continue') : tr('Pause')} onClick={() => go('pause')}><Icon name={st.paused ? 'play' : 'pause'} /></button>
+        <button className="icon" aria-label={tr('Snip')} title={tr('Take a snip. The recording goes on')} onClick={() => go('snip')}><Icon name="area" /></button>
+        <button className="icon" aria-label={tr('Draw on the screen')} title={tr('Draw on the screen')} onClick={() => go('pen')}><Icon name="pencil" /></button>
+        {tog('cam', 'cam', tr('Camera'))}
+        {tog('script', 'script', tr('Teleprompter'))}
+        <button className="end" aria-label={tr('Stop')} title={tr('Stop and save')} onClick={() => go('stop')}><Icon name="stop" size={14} fill />{tr('Stop')}</button>
       </>}
     </div>
   )
@@ -127,17 +128,17 @@ export function Script() {
   return (
     <div className="script">
       <header onPointerDown={(e) => { if (!e.button && !(e.target as HTMLElement).closest('button')) run('cam_do', { what: 'drag' }) }}>
-        <Icon name="grip" size={15} /><b>Teleprompter</b><small>Not in the video</small><i />
-        {stage === 'on' && s.text && <button className="icon" aria-label={rolling ? 'Pause' : 'Scroll'} title={rolling ? 'Pause the text' : 'Scroll the text'} onClick={() => setRolling(!rolling)}><Icon name={rolling ? 'pause' : 'play'} size={15} fill={!rolling} /></button>}
-        <button className="icon" aria-label="Slower" title="Slower" disabled={s.speed <= 5} onClick={() => save({ speed: s.speed - 5 })}>−</button>
-        <span title="Speed">{Math.round(s.speed / 5)}</span>
-        <button className="icon" aria-label="Faster" title="Faster" disabled={s.speed >= 100} onClick={() => save({ speed: s.speed + 5 })}>+</button>
-        <button className="icon small" aria-label="Smaller text" title="Smaller text" disabled={s.size <= 14} onClick={() => save({ size: s.size - 2 })}>A</button>
-        <button className="icon large" aria-label="Larger text" title="Larger text" disabled={s.size >= 60} onClick={() => save({ size: s.size + 2 })}>A</button>
-        <button className="icon" aria-label="Close" title="Close" onClick={() => run('rec_do', { what: 'script' })}><Icon name="x" size={14} /></button>
+        <Icon name="grip" size={15} /><b>{tr('Teleprompter')}</b><small>{tr('Not in the video')}</small><i />
+        {stage === 'on' && s.text && <button className="icon" aria-label={rolling ? tr('Pause') : tr('Scroll')} title={rolling ? tr('Pause the text') : tr('Scroll the text')} onClick={() => setRolling(!rolling)}><Icon name={rolling ? 'pause' : 'play'} size={15} fill={!rolling} /></button>}
+        <button className="icon" aria-label={tr('Slower')} title={tr('Slower')} disabled={s.speed <= 5} onClick={() => save({ speed: s.speed - 5 })}>−</button>
+        <span title={tr('Speed')}>{Math.round(s.speed / 5)}</span>
+        <button className="icon" aria-label={tr('Faster')} title={tr('Faster')} disabled={s.speed >= 100} onClick={() => save({ speed: s.speed + 5 })}>+</button>
+        <button className="icon small" aria-label={tr('Smaller text')} title={tr('Smaller text')} disabled={s.size <= 14} onClick={() => save({ size: s.size - 2 })}>A</button>
+        <button className="icon large" aria-label={tr('Larger text')} title={tr('Larger text')} disabled={s.size >= 60} onClick={() => save({ size: s.size + 2 })}>A</button>
+        <button className="icon" aria-label={tr('Close')} title={tr('Close')} onClick={() => run('rec_do', { what: 'script' })}><Icon name="x" size={14} /></button>
       </header>
-      {rolling && live ? <div className="read" ref={read} style={{ fontSize: s.size }}>{s.text || 'There is no text yet.'}</div>
-        : <textarea aria-label="Your text" placeholder="Type or paste what you want to say. It scrolls by itself when the recording starts." value={s.text} style={{ fontSize: s.size }} onChange={(e) => save({ text: e.target.value })} />}
+      {rolling && live ? <div className="read" ref={read} style={{ fontSize: s.size }}>{s.text || tr('There is no text yet.')}</div>
+        : <textarea aria-label={tr('Your text')} placeholder={tr('Type or paste what you want to say. It scrolls by itself when the recording starts.')} value={s.text} style={{ fontSize: s.size }} onChange={(e) => save({ text: e.target.value })} />}
     </div>
   )
 }

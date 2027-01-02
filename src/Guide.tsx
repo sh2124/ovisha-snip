@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, pic, run, thumb, useEvent, isPic, type Guide, type Item, type Step } from './api'
+import { tr } from './lang'
 import { Icon } from './Icon'
 import { act } from './Library'
 import type { TabProps } from './Tabs'
@@ -78,7 +79,7 @@ export function GuideView({ id, active, leaving }: TabProps) {
     return () => removeEventListener('keydown', f)
   }, [active, slides])
 
-  if (!rows) return <div className="guide"><p className="empty">{status}</p></div>
+  if (!rows) return <div className="guide"><p className="empty">{tr(status)}</p></div>
   const set = (l: Row[]) => { setRows(l); touch() }
   const edit = (i: number, v: Partial<Step>) => set(rows.map((r, j) => j === i ? { ...r, ...v } : r))
   const shift = (from: number, to: number) => { if (to < 0 || to >= rows.length) return; const l = [...rows]; l.splice(to, 0, ...l.splice(from, 1)); set(l) }
@@ -98,54 +99,54 @@ export function GuideView({ id, active, leaving }: TabProps) {
     return await call<boolean>('export_guide', file, { headers: { 'x-name': encodeURIComponent(`${title.trim().slice(0, 80) || 'Guide'}.${kind}`) } }) ? `${name} saved.` : ''
   })
   const choose = (pick: (i: number) => void) => library.length
-    ? <div className="shelf">{library.map((i) => <button key={i.id} aria-label="Use this picture" onClick={() => pick(i.id)}><img src={thumb(i)} alt="" loading="lazy" /></button>)}</div>
-    : <p>Take a snip first. It shows up here.</p>
+    ? <div className="shelf">{library.map((i) => <button key={i.id} aria-label={tr('Use this picture')} onClick={() => pick(i.id)}><img src={thumb(i)} alt="" loading="lazy" /></button>)}</div>
+    : <p>{tr('Take a snip first. It shows up here.')}</p>
 
   return (
     <div className="guide">
       <header>
-        <div className="seg"><button aria-pressed={!slides} onClick={() => setSlides(false)}>Steps</button><button aria-pressed={slides} onClick={() => setSlides(true)}>Slides</button></div>
-        <span className="status" role="status">{status}</span>
-        <button className="pill" disabled={busy || !rows.length} title="Copy everything, to paste in an email or document" onClick={() => work('', async () => { await call('copy_guide', { html: makeHtml(guide, await pictures(guide, revs), true), text: plain(guide) }); return 'Copied.' })}><Icon name="copy" size={15} />Copy all</button>
-        <Menu label="Export" className="pill primary" disabled={busy || !rows.length} button={<>Export<Icon name="down" size={13} /></>}>
-          {KINDS.map(([k, name]) => <button key={k} onClick={() => make(k, name)}>{name}</button>)}
+        <div className="seg"><button aria-pressed={!slides} onClick={() => setSlides(false)}>{tr('Steps')}</button><button aria-pressed={slides} onClick={() => setSlides(true)}>{tr('Slides')}</button></div>
+        <span className="status" role="status">{tr(status)}</span>
+        <button className="pill" disabled={busy || !rows.length} title={tr('Copy everything, to paste in an email or document')} onClick={() => work('', async () => { await call('copy_guide', { html: makeHtml(guide, await pictures(guide, revs), true), text: plain(guide) }); return 'Copied.' })}><Icon name="copy" size={15} />{tr('Copy all')}</button>
+        <Menu label={tr('Export')} className="pill primary" disabled={busy || !rows.length} button={<>{tr('Export')}<Icon name="down" size={13} /></>}>
+          {KINDS.map(([k, name]) => <button key={k} onClick={() => make(k, tr(name))}>{tr(name)}</button>)}
         </Menu>
       </header>
       {slides ? (
         <div className="slides">
-          <canvas ref={slide} aria-label={at ? `Step ${at}` : 'First slide'} />
-          <div><button className="icon" aria-label="Previous" disabled={!at} onClick={() => setAt(at - 1)}><Icon name="back" /></button><span>{at + 1} of {steps.length + 1}</span><button className="icon" aria-label="Next" disabled={at >= steps.length} onClick={() => setAt(at + 1)}><Icon name="next" /></button></div>
+          <canvas ref={slide} aria-label={at ? tr('Step {0}', at) : tr('First slide')} />
+          <div><button className="icon" aria-label={tr('Previous')} disabled={!at} onClick={() => setAt(at - 1)}><Icon name="back" /></button><span>{tr('{0} of {1}', at + 1, steps.length + 1)}</span><button className="icon" aria-label={tr('Next')} disabled={at >= steps.length} onClick={() => setAt(at + 1)}><Icon name="next" /></button></div>
         </div>
       ) : (
         <div className="sheetpage">
           <div className="sheetbody">
-            <Grow className="big" label="Guide title" value={title} onChange={(v) => { setTitle(v.replace(/\n/g, ' ')); touch() }} />
-            <Grow label="Short introduction (optional)" value={intro} onChange={(v) => { setIntro(v); touch() }} />
+            <Grow className="big" label={tr('Guide title')} value={title} onChange={(v) => { setTitle(v.replace(/\n/g, ' ')); touch() }} />
+            <Grow label={tr('Short introduction (optional)')} value={intro} onChange={(v) => { setIntro(v); touch() }} />
             {rows.map((r, i) => (
               <article key={r.key} className={drag === r.key ? 'held' : ''} draggable={lift === r.key}
                 onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); setDrag(r.key) }} onDragEnd={() => { setDrag(null); setLift(null) }}
                 onDragOver={(e) => e.preventDefault()} onDragEnter={() => { if (drag != null && drag !== r.key) shift(rows.findIndex((x) => x.key === drag), i) }}>
                 <div className="side">
                   <b>{i + 1}</b>
-                  <button className="icon grip" aria-label={`Move step ${i + 1}. Use the up and down arrow keys`} title="Drag to move" onPointerDown={() => setLift(r.key)} onPointerUp={() => setLift(null)} onKeyDown={(e) => { if (e.key === 'ArrowUp') shift(i, i - 1); else if (e.key === 'ArrowDown') shift(i, i + 1); else return; e.preventDefault() }}><Icon name="grip" size={16} /></button>
+                  <button className="icon grip" aria-label={tr('Move step {0}. Use the up and down arrow keys', i + 1)} title={tr('Drag to move')} onPointerDown={() => setLift(r.key)} onPointerUp={() => setLift(null)} onKeyDown={(e) => { if (e.key === 'ArrowUp') shift(i, i - 1); else if (e.key === 'ArrowDown') shift(i, i + 1); else return; e.preventDefault() }}><Icon name="grip" size={16} /></button>
                 </div>
                 <div className="words">
-                  <Grow className="head" label="What to do" value={r.title} onChange={(v) => edit(i, { title: v.replace(/\n/g, ' ') })} />
-                  <Grow label="Details (optional)" value={r.text} onChange={(v) => edit(i, { text: v })} />
+                  <Grow className="head" label={tr('What to do')} value={r.title} onChange={(v) => edit(i, { title: v.replace(/\n/g, ' ') })} />
+                  <Grow label={tr('Details (optional)')} value={r.text} onChange={(v) => edit(i, { text: v })} />
                   {r.item ? (
                     <div className="shot">
                       <img src={pic(`item/${r.item}/view?${revs[r.item] ?? 0}`)} alt="" draggable={false} onDoubleClick={() => run('open_editor', { id: r.item })} />
-                      <div className="acts"><button className="icon" aria-label="Mark up" title="Mark up" onClick={() => run('open_editor', { id: r.item })}><Icon name="pencil" size={15} /></button><button className="icon" aria-label="Remove picture" title="Remove picture" onClick={() => edit(i, { item: null })}><Icon name="x" size={15} /></button></div>
+                      <div className="acts"><button className="icon" aria-label={tr('Mark up')} title={tr('Mark up')} onClick={() => run('open_editor', { id: r.item })}><Icon name="pencil" size={15} /></button><button className="icon" aria-label={tr('Remove picture')} title={tr('Remove picture')} onClick={() => edit(i, { item: null })}><Icon name="x" size={15} /></button></div>
                     </div>
-                  ) : <Menu keep label="Add a picture" className="link" button={<><Icon name="photo" size={15} />Add picture</>}>{(shut) => choose((p) => { add([p], i); shut() })}</Menu>}
+                  ) : <Menu keep label={tr('Add a picture')} className="link" button={<><Icon name="photo" size={15} />{tr('Add picture')}</>}>{(shut) => choose((p) => { add([p], i); shut() })}</Menu>}
                 </div>
-                <button className="icon gone" aria-label={`Remove step ${i + 1}`} title="Remove step" onClick={() => set(rows.filter((x) => x.key !== r.key))}><Icon name="trash" size={15} /></button>
+                <button className="icon gone" aria-label={tr('Remove step {0}', i + 1)} title={tr('Remove step')} onClick={() => set(rows.filter((x) => x.key !== r.key))}><Icon name="trash" size={15} /></button>
               </article>
             ))}
             <footer>
-              <Menu keep up={rows.length > 0} label="Add a step with a picture" className="pill" button={<><Icon name="photo" size={15} />Add picture step</>}>{(shut) => choose((p) => { add([p]); shut() })}</Menu>
-              <button className="pill" onClick={() => set([...rows, ...rowsOf([{ title: '', text: '', item: null }])])}><Icon name="plus" size={15} />Add text step</button>
-              <button className="pill" onClick={() => act('area')}><Icon name="area" size={15} />New snip</button>
+              <Menu keep up={rows.length > 0} label={tr('Add a step with a picture')} className="pill" button={<><Icon name="photo" size={15} />{tr('Add picture step')}</>}>{(shut) => choose((p) => { add([p]); shut() })}</Menu>
+              <button className="pill" onClick={() => set([...rows, ...rowsOf([{ title: '', text: '', item: null }])])}><Icon name="plus" size={15} />{tr('Add text step')}</button>
+              <button className="pill" onClick={() => act('area')}><Icon name="area" size={15} />{tr('New snip')}</button>
             </footer>
           </div>
         </div>

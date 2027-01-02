@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { blob, call, clock, pic, run, thumb, useEvent, type Item } from './api'
+import { tr } from './lang'
 import { Icon } from './Icon'
 import { Menu } from './Menu'
 import { Progress, useProgress } from './Progress'
@@ -263,7 +264,7 @@ export function Video({ id, active }: TabProps) {
   useEffect(() => { if (active) loadOthers() }, [active, loadOthers])
   const add = (i: Item) => { const key = nextKey.current++; setParts([...parts, { ...whole(i), key }]); setChosen(key); setStatus('') }
 
-  if (!it || !playingPart) return <div className="video"><p className="empty" role="status">{status}</p></div>
+  if (!it || !playingPart) return <div className="video"><p className="empty" role="status">{tr(status)}</p></div>
   const sources = [...new Set(parts.map((p) => p.id))], at = parts.indexOf(part), more = others.filter((o) => o.id !== id)
   const box = (() => {
     const src = others.find((o) => o.id === playingPart.id) ?? it, s = src.w / src.h
@@ -273,20 +274,20 @@ export function Video({ id, active }: TabProps) {
   return (
     <div className="video">
       <header>
-        <button className="icon" aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause (Space)' : 'Play (Space)'} disabled={!!busy} onClick={toggle}><Icon name={playing ? 'pause' : 'play'} fill={!playing} /></button>
-        <button className="icon" aria-label="One frame back" title="One frame back (←)" onClick={() => jump(now - FRAME)}><Icon name="back" /></button>
-        <button className="icon" aria-label="One frame forward" title="One frame forward (→)" onClick={() => jump(now + FRAME)}><Icon name="next" /></button>
+        <button className="icon" aria-label={playing ? tr('Pause') : tr('Play')} title={playing ? tr('Pause (Space)') : tr('Play (Space)')} disabled={!!busy} onClick={toggle}><Icon name={playing ? 'pause' : 'play'} fill={!playing} /></button>
+        <button className="icon" aria-label={tr('One frame back')} title={tr('One frame back (←)')} onClick={() => jump(now - FRAME)}><Icon name="back" /></button>
+        <button className="icon" aria-label={tr('One frame forward')} title={tr('One frame forward (→)')} onClick={() => jump(now + FRAME)}><Icon name="next" /></button>
         <span className="time"><b>{clock(now * 1000, true)}</b> / {clock(end * 1000, true)}</span>
-        {progress.on ? <Progress state={progress} /> : <span className="status" role="status">{status}</span>}
-        {(busy === 'gif' || busy === 'video') && <button className="pill" onClick={() => { if (busy === 'gif') stopGif.current = true; else run('stop_edit') }}>Cancel</button>}
-        {changed && !busy && <button className="pill" title="Makes a new video. This one stays as it is" onClick={saveNew}><Icon name="save" size={15} />Save as new</button>}
-        <button className="pill" disabled={!!busy} onClick={saveFrame} title="Copies this moment as a picture"><Icon name="photo" size={15} />Save frame</button>
-        <Menu label="Copy or save" className="pill primary" disabled={!!busy} button={<>Share<Icon name="down" size={13} /></>}>
-          <button onClick={() => job('video', changed ? 'Saving the video' : '', async () => { await call('copy_item', { id: await result() }); return 'Copied. Paste it as a file.' })}>Copy video</button>
-          <button onClick={() => job('video', changed ? 'Saving the video' : '', async () => (await call<boolean>('save_video', { id: await result() })) ? 'Video saved.' : '')}>Save as MP4</button>
+        {progress.on ? <Progress state={progress} /> : <span className="status" role="status">{tr(status)}</span>}
+        {(busy === 'gif' || busy === 'video') && <button className="pill" onClick={() => { if (busy === 'gif') stopGif.current = true; else run('stop_edit') }}>{tr('Cancel')}</button>}
+        {changed && !busy && <button className="pill" title={tr('Makes a new video. This one stays as it is')} onClick={saveNew}><Icon name="save" size={15} />{tr('Save as new')}</button>}
+        <button className="pill" disabled={!!busy} onClick={saveFrame} title={tr('Copies this moment as a picture')}><Icon name="photo" size={15} />{tr('Save frame')}</button>
+        <Menu label={tr('Copy or save')} className="pill primary" disabled={!!busy} button={<>{tr('Share')}<Icon name="down" size={13} /></>}>
+          <button onClick={() => job('video', changed ? 'Saving the video' : '', async () => { await call('copy_item', { id: await result() }); return 'Copied. Paste it as a file.' })}>{tr('Copy video')}</button>
+          <button onClick={() => job('video', changed ? 'Saving the video' : '', async () => (await call<boolean>('save_video', { id: await result() })) ? 'Video saved.' : '')}>{tr('Save as MP4')}</button>
           <hr />
-          <button onClick={() => gif(false)}>Copy as GIF</button>
-          <button onClick={() => gif(true)}>Save as GIF</button>
+          <button onClick={() => gif(false)}>{tr('Copy as GIF')}</button>
+          <button onClick={() => gif(true)}>{tr('Save as GIF')}</button>
         </Menu>
       </header>
       <div className="screen" onClick={() => { if (!blurring && !busy) toggle() }}>
@@ -306,40 +307,40 @@ export function Video({ id, active }: TabProps) {
             onClick={(e) => { if (drew.current) e.stopPropagation(); drew.current = false }}>
             {[...playingPart.blur, ...(drawn ? [drawn] : [])].map((b, i) => (
               <div key={i} className="hazy" style={{ left: `${b[0] * 100}%`, top: `${b[1] * 100}%`, width: `${b[2] * 100}%`, height: `${b[3] * 100}%` }}>
-                {i < playingPart.blur.length && !playing && <button className="icon" aria-label="Remove this blur" title="Remove this blur" onClick={(e) => { e.stopPropagation(); change(playingPart.key, { blur: playingPart.blur.filter((_, j) => j !== i) }) }}><Icon name="x" size={13} /></button>}
+                {i < playingPart.blur.length && !playing && <button className="icon" aria-label={tr('Remove this blur')} title={tr('Remove this blur')} onClick={(e) => { e.stopPropagation(); change(playingPart.key, { blur: playingPart.blur.filter((_, j) => j !== i) }) }}><Icon name="x" size={13} /></button>}
               </div>
             ))}
           </div>
         </div>
       </div>
       <div className="edits">
-        <button className="pill" disabled={!!busy} onClick={cut} title="Cuts the video in two at the orange line (S)"><Icon name="split" size={15} />Split</button>
-        <button className="pill" disabled={!!busy || parts.length < 2} onClick={() => drop(part.key)} title="Removes the chosen part (Delete)"><Icon name="trash" size={15} />Remove part</button>
+        <button className="pill" disabled={!!busy} onClick={cut} title={tr('Cuts the video in two at the orange line (S)')}><Icon name="split" size={15} />{tr('Split')}</button>
+        <button className="pill" disabled={!!busy || parts.length < 2} onClick={() => drop(part.key)} title={tr('Removes the chosen part (Delete)')}><Icon name="trash" size={15} />{tr('Remove part')}</button>
         <button className="pill" disabled={!!busy} aria-pressed={blurring} onClick={() => {
           pause()
           if (part !== playingPart) jump(parts.slice(0, at).reduce((t, p) => t + length(p), 0))
           setBlurring(!blurring); setStatus(blurring ? '' : 'Drag over what nobody should see')
-        }}><Icon name="hide" size={15} />Blur</button>
-        <div className="seg" role="group" aria-label="Speed of the chosen part">
-          {SPEEDS.map((s) => <button key={s} disabled={!!busy} aria-pressed={part.speed === s} title={`Speed of the chosen part: ${s}×`} onClick={() => { pause(); change(part.key, { speed: s }) }}>{s}×</button>)}
+        }}><Icon name="hide" size={15} />{tr('Blur')}</button>
+        <div className="seg" role="group" aria-label={tr('Speed of the chosen part')}>
+          {SPEEDS.map((s) => <button key={s} disabled={!!busy} aria-pressed={part.speed === s} title={tr('Speed of the chosen part: {0}×', s)} onClick={() => { pause(); change(part.key, { speed: s }) }}>{s}×</button>)}
         </div>
         <i />
         {parts.length > 1 && <>
-          <button className="icon" aria-label="Move this part earlier" title="Move this part earlier" disabled={!!busy || at < 1} onClick={() => { pause(); setParts(swap(parts, at, -1)) }}><Icon name="back" size={16} /></button>
-          <button className="icon" aria-label="Move this part later" title="Move this part later" disabled={!!busy || at > parts.length - 2} onClick={() => { pause(); setParts(swap(parts, at, 1)) }}><Icon name="next" size={16} /></button>
+          <button className="icon" aria-label={tr('Move this part earlier')} title={tr('Move this part earlier')} disabled={!!busy || at < 1} onClick={() => { pause(); setParts(swap(parts, at, -1)) }}><Icon name="back" size={16} /></button>
+          <button className="icon" aria-label={tr('Move this part later')} title={tr('Move this part later')} disabled={!!busy || at > parts.length - 2} onClick={() => { pause(); setParts(swap(parts, at, 1)) }}><Icon name="next" size={16} /></button>
         </>}
-        <button className="icon" aria-label="Undo" title="Undo (Ctrl + Z)" disabled={!!busy || !undo.current.length} onClick={back}><Icon name="undo" size={16} /></button>
-        <Menu label="Add another video at the end" className="pill" up disabled={!!busy} button={<><Icon name="plus" size={15} />Add video</>}>
+        <button className="icon" aria-label={tr('Undo')} title={tr('Undo (Ctrl + Z)')} disabled={!!busy || !undo.current.length} onClick={back}><Icon name="undo" size={16} /></button>
+        <Menu label={tr('Add another video at the end')} className="pill" up disabled={!!busy} button={<><Icon name="plus" size={15} />{tr('Add video')}</>}>
           {more.length
-            ? <div className="shelf">{more.map((o) => <button key={o.id} title={`Recording ${clock(o.ms)}`} aria-label={`Add recording of ${clock(o.ms)}`} onClick={() => add(o)}><img src={thumb(o)} alt="" loading="lazy" /></button>)}</div>
-            : <p>Your other recordings show up here.</p>}
+            ? <div className="shelf">{more.map((o) => <button key={o.id} title={tr('Recording {0}', clock(o.ms))} aria-label={tr('Add recording of {0}', clock(o.ms))} onClick={() => add(o)}><img src={thumb(o)} alt="" loading="lazy" /></button>)}</div>
+            : <p>{tr('Your other recordings show up here.')}</p>}
         </Menu>
       </div>
       <div className="line" ref={line} onPointerDown={grab('at')} onPointerMove={move} onPointerUp={() => { hold.current = null }} onPointerCancel={() => { hold.current = null }}>
         {parts.map((p) => (
           <div key={p.key} className={p === part ? 'part on' : 'part'} style={{ width: `${length(p) / end * 100}%` }}>
             <span>{p.id !== id && <Icon name="record" size={13} />}{p.speed !== 1 && <b>{p.speed}×</b>}{p.blur.length > 0 && <Icon name="hide" size={13} />}</span>
-            {p === part && <><i aria-hidden="true" title="Drag to trim the start" onPointerDown={grab('a', p)} /><i aria-hidden="true" title="Drag to trim the end" onPointerDown={grab('b', p)} /></>}
+            {p === part && <><i aria-hidden="true" title={tr('Drag to trim the start')} onPointerDown={grab('a', p)} /><i aria-hidden="true" title={tr('Drag to trim the end')} onPointerDown={grab('b', p)} /></>}
           </div>
         ))}
         <span className="head" style={{ left: `${end ? now / end * 100 : 0}%` }} />

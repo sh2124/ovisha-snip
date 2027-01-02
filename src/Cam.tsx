@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, run, useEvent, type Settings } from './api'
+import { tr } from './lang'
 import { Icon } from './Icon'
 
 type Link = { url: string; ip: string; code: string[] }
@@ -7,7 +8,7 @@ type Link = { url: string; ip: string; code: string[] }
 /** One path for the whole QR code, with the quiet edge that scanners need. */
 export function QrCode({ code }: { code: string[] }) {
   const n = code.length
-  return <svg className="qr" viewBox={`-3 -3 ${n + 6} ${n + 6}`} shapeRendering="crispEdges" role="img" aria-label="QR code"><rect x="-3" y="-3" width={n + 6} height={n + 6} fill="#fff" /><path fill="#000" d={code.map((r, y) => [...r].map((c, x) => c === '1' ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')} /></svg>
+  return <svg className="qr" viewBox={`-3 -3 ${n + 6} ${n + 6}`} shapeRendering="crispEdges" role="img" aria-label={tr('QR code')}><rect x="-3" y="-3" width={n + 6} height={n + 6} fill="#fff" /><path fill="#000" d={code.map((r, y) => [...r].map((c, x) => c === '1' ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')} /></svg>
 }
 
 export const cameras = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput')
@@ -98,10 +99,10 @@ export function Cam() {
     <div className="cam" onPointerDown={(e) => { from.current = e.button ? null : [e.screenX, e.screenY] }} onPointerUp={() => { from.current = null }}
       onPointerMove={(e) => { const f = from.current; if (f && Math.hypot(e.screenX - f[0], e.screenY - f[1]) > 3) { from.current = null; run('cam_do', { what: 'drag' }) } }}>
       <video ref={video} autoPlay playsInline muted className={mirror ? 'mirror' : ''} hidden={!live} />
-      {!live && (link ? <div className="scan"><b>Scan with your phone</b><QrCode code={link.code} /><span>Same Wi-Fi. Accept the warning once</span></div> : <p>{note}</p>)}
+      {!live && (link ? <div className="scan"><b>{tr('Scan with your phone')}</b><QrCode code={link.code} /><span>{tr('Same Wi-Fi. Accept the warning once')}</span></div> : <p>{tr(note)}</p>)}
       <div className="tools" onPointerDown={(e) => e.stopPropagation()}>
-        {live && <button className="icon" aria-label="Change size" title="Change size" onClick={() => run('cam_do', { what: 'size' })}><Icon name="full" size={15} /></button>}
-        <button className="icon" aria-label="Close camera" title="Close camera" onClick={() => run('cam_do', { what: 'close' })}><Icon name="x" size={15} /></button>
+        {live && <button className="icon" aria-label={tr('Change size')} title={tr('Change size')} onClick={() => run('cam_do', { what: 'size' })}><Icon name="full" size={15} /></button>}
+        <button className="icon" aria-label={tr('Close camera')} title={tr('Close camera')} onClick={() => run('cam_do', { what: 'close' })}><Icon name="x" size={15} /></button>
       </div>
     </div>
   )
