@@ -9,6 +9,8 @@ pub struct Status {
     stage: &'static str,
     version: String,
     current: String,
+    /// The Microsoft Store updates the app, so it does not look by itself.
+    store: bool,
 }
 
 #[derive(Default)]
@@ -20,13 +22,16 @@ pub struct Updates {
 }
 
 fn set(app: &AppHandle, stage: &'static str, version: &str) {
-    *app.state::<Updates>().status.lock().unwrap() = Status { stage, version: version.into(), current: String::new() };
+    *app.state::<Updates>().status.lock().unwrap() = Status { stage, version: version.into(), ..Default::default() };
     let _ = app.emit("update", ());
 }
 
 /// Looks shortly after the start and then every six hours.
 pub fn watch(app: &AppHandle, hidden: bool) {
     app.state::<Updates>().quiet.store(hidden, SeqCst);
+    if msstore::packaged() {
+        return;
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(if cfg!(debug_assertions) { 5 } else { 25 }));
@@ -104,12 +109,14 @@ fn install(app: &AppHandle) -> R<()> {
 
 #[tauri::command(async)]
 pub fn update_state(app: AppHandle, u: State<Updates>) -> Status {
-    Status { current: app.package_info().version.to_string(), ..u.status.lock().unwrap().clone() }
+    Status { current: app.package_info().version.to_string(), store: msstore::packaged(), ..u.status.lock().unwrap().clone() }
 }
 
 #[tauri::command]
 pub async fn check_update(app: AppHandle) {
-    look(&app, true).await;
+    if !msstore::packaged() {
+        look(&app, true).await;
+    }
 }
 
 #[tauri::command(async)]

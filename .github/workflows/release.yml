@@ -51,3 +51,12 @@ jobs:
           node scripts/latest.mjs src-tauri/target/release/bundle/nsis "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" out
           # Published in one go, so that the app never sees half a release.
           gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Ovisha Snip ${GITHUB_REF_NAME#v}" --notes "Download the file that ends in setup.exe and open it. If you already have Ovisha Snip, it updates by itself."
+
+      # To upload in Partner Center. It is not part of the release, because only the Store can install it.
+      - name: Make the Microsoft Store package
+        shell: pwsh
+        run: ./scripts/msix.ps1 src-tauri/target/release/ovisha-snip.exe store-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-package
+          path: store-out/*.msix

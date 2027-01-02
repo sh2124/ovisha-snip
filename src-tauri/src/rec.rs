@@ -564,7 +564,7 @@ fn run(app: &AppHandle, target: &Target, control: &Control) -> R<i64> {
 
 /// The same file under a name that makes sense to someone who receives it.
 pub fn shared_copy(app: &AppHandle, st: &Store, it: &Item) -> R<PathBuf> {
-    let dir = app.path().app_local_data_dir().map_err(s)?.join("shared");
+    let dir = data_dir(app)?.join("shared");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(s)?;
     let to = free_path(&dir, &video_name(it));
@@ -736,7 +736,7 @@ pub fn gif_end(app: AppHandle, win: WebviewWindow, save: bool, a: State<App>) ->
         std::fs::write(to, data).map_err(s)?;
         return Ok(true);
     }
-    let dir = app.path().app_local_data_dir().map_err(s)?.join("shared");
+    let dir = data_dir(&app)?.join("shared");
     std::fs::create_dir_all(&dir).map_err(s)?;
     let to = free_path(&dir, &name);
     std::fs::write(&to, data).map_err(s)?;

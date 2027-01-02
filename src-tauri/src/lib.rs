@@ -6,6 +6,7 @@ mod phone;
 mod platform;
 mod fly;
 mod guide;
+mod msstore;
 mod rec;
 mod record;
 mod scroll;
@@ -154,7 +155,12 @@ fn window<'a>(app: &'a AppHandle, label: &str, title: &str) -> WebviewWindowBuil
     if cfg!(debug_assertions) {
         args += &std::env::var("SNIP_BROWSER").map_or(String::new(), |a| format!(" {a}"));
     }
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+    let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()));
+    let b = match msstore::folder() {
+        Some(dir) => b.data_directory(dir),
+        None => b,
+    };
+    b
         .title(title)
         .visible(false)
         .disable_drag_drop_handler()
@@ -678,11 +684,16 @@ fn text_done(app: AppHandle, text: String, error: String) {
     }
 }
 
+/// The folder with the history, the settings and everything else the app keeps.
+fn data_dir(app: &AppHandle) -> R<PathBuf> {
+    msstore::folder().map_or_else(|| app.path().app_local_data_dir().map_err(s), Ok)
+}
+
 fn language_path(app: &AppHandle, code: &str) -> R<PathBuf> {
     if code.is_empty() || code.len() > 12 || !code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
         return Err("This language is not known".into());
     }
-    Ok(app.path().app_local_data_dir().map_err(s)?.join("languages").join(format!("{code}.gz")))
+    Ok(data_dir(app)?.join("languages").join(format!("{code}.gz")))
 }
 
 /// English, Hindi and Marathi are part of the app. Others are downloaded once, when the person adds them.
@@ -1164,8 +1175,8 @@ fn apply(app: &AppHandle, settings: Settings) -> R<()> {
     let limit = settings.limit.clamp(5, 2000);
     let new = Settings { limit, ..settings };
     a.store.lock().unwrap().set_settings(&new)?;
-    if new.start_with_windows != old.start_with_windows {
-        autostart(app, new.start_with_windows);
+    if new.start_with_windows != old.start_with_windows && !autostart(app, new.start_with_windows) {
+        say(app, "Windows keeps this off.", "Turn on Ovisha Snip in Windows Settings, Apps, Startup.");
     }
     if new.keys != old.keys {
         shortcuts(app);
@@ -1223,11 +1234,16 @@ fn hide_window(app: AppHandle, win: WebviewWindow) {
 }
 
 /// A test build must not add itself to the programs that start with Windows.
-fn autostart(app: &AppHandle, on: bool) {
+/// False when Windows did not allow it.
+fn autostart(app: &AppHandle, on: bool) -> bool {
+    if msstore::packaged() {
+        return msstore::start_with_windows(on);
+    }
     if !cfg!(debug_assertions) {
         let m = app.autolaunch();
         let _ = if on { m.enable() } else { m.disable() };
     }
+    true
 }
 
 fn shortcuts(app: &AppHandle) {
@@ -1303,7 +1319,7 @@ fn picture(app: &AppHandle, path: &str) -> Option<(&'static str, Vec<u8>)> {
 }
 
 pub fn run() {
-    let hidden = std::env::args().any(|x| x == "--hidden");
+    let hidden = std::env::args().any(|x| x == "--hidden") || msstore::started_by_windows();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             // The installer asks the running app to close.
@@ -1355,7 +1371,7 @@ pub fn run() {
             if std::env::args().any(|x| x == "--quit") {
                 std::process::exit(0); // nothing was running
             }
-            let data = app.path().app_local_data_dir()?;
+            let data = data_dir(app.handle())?;
             timing::start(data.clone());
             let store = Store::open(&data)?;
             let start = store.settings().start_with_windows;
