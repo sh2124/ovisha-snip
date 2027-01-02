@@ -286,7 +286,7 @@ fn toggle_float(app: &AppHandle) {
     let mut set = a.settings();
     set.float_on = !set.float_on;
     let on = set.float_on;
-    let back = set.keys.get("float").filter(|k| !k.is_empty()).map(|k| format!("{} brings it back.", k.replace('+', " + "))).unwrap_or("Turn it on again in Settings.".into());
+    let back = set.keys.get("float").filter(|k| !k.is_empty()).map(|k| format!("{} brings it back.", platform::spell(k))).unwrap_or("Turn it on again in Settings.".into());
     if apply(app, set).is_ok() && !on {
         say(app, "Floating button is off.", &back);
     }

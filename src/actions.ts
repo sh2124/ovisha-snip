@@ -20,4 +20,4 @@ export const ACTIONS: { id: string; label: string; icon: IconName }[] = [
 ]
 /** What can be on the floating button. A new snip is always its main click. */
 export const FLOAT_ACTIONS = ACTIONS.filter((a) => !['area', 'float'].includes(a.id))
-export const keyText = (k?: string) => (k ?? '').replace('Super', 'Win').replaceAll('+', ' + ')
+export { keyText } from './system'

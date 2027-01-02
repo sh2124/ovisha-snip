@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, run, useEvent, type Settings } from './api'
 import { Icon } from './Icon'
+import { SYSTEM } from './system'
 
 type Link = { url: string; ip: string; code: string[] }
 
@@ -56,7 +57,7 @@ export function Cam() {
       setLive(true); setNote('')
     } catch (e) {
       const n = (e as Error)?.name
-      if (mine === turn.current) setNote(n === 'NotFoundError' ? 'No camera found' : n === 'NotAllowedError' ? 'Allow the camera in the privacy settings of Windows' : n === 'NotReadableError' ? 'Another program uses the camera' : 'The camera did not start')
+      if (mine === turn.current) setNote(n === 'NotFoundError' ? 'No camera found' : n === 'NotAllowedError' ? `Allow the camera in the privacy settings of ${SYSTEM}` : n === 'NotReadableError' ? 'Another program uses the camera' : 'The camera did not start')
     }
   }, [stop, phone])
 

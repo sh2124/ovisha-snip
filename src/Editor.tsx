@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { blob, call, pic } from './api'
+import { ctrl } from './system'
 import { arrow, bounds, distance, draw, FONT, noteBox, span, type ArrowStyle, type Doc, type Pt, type Shape, type Tool } from './draw'
 import { Icon, type IconName } from './Icon'
 import type { TabProps } from './Tabs'
@@ -316,11 +317,11 @@ export function Editor({ id, active, leaving }: TabProps) {
           {TOOLS.map(([t, name, icon]) => <button key={t} className="icon" aria-label={name} title={`${name} (${keyOf(t)})`} aria-pressed={tool === t} onClick={() => choose(t)}><Icon name={icon} /></button>)}
         </div>
         <span className="status" role="status">{status}</span>
-        <button className="icon" aria-label="Undo" title="Undo (Ctrl + Z)" disabled={!past.length} onClick={back}><Icon name="undo" /></button>
-        <button className="icon" aria-label="Redo" title="Redo (Ctrl + Y)" disabled={!next.length} onClick={forward}><Icon name="redo" /></button>
+        <button className="icon" aria-label="Undo" title={`Undo (${ctrl('Z')})`} disabled={!past.length} onClick={back}><Icon name="undo" /></button>
+        <button className="icon" aria-label="Redo" title={`Redo (${ctrl('Y')})`} disabled={!next.length} onClick={forward}><Icon name="redo" /></button>
         <button className="icon" aria-label="Pin to the screen" title="Pin to the screen" disabled={!img} onClick={() => save('keep').then(() => call('pin_to_screen', { id })).catch((e) => setStatus(String(e)))}><Icon name="front" /></button>
-        <button className="pill" title="Save as a file (Ctrl + S)" disabled={!img} onClick={() => tell('file')}>Save</button>
-        <button className="pill primary" title="Copy (Ctrl + C)" disabled={!img} onClick={() => tell('copy')}>Copy</button>
+        <button className="pill" title={`Save as a file (${ctrl('S')})`} disabled={!img} onClick={() => tell('file')}>Save</button>
+        <button className="pill primary" title={`Copy (${ctrl('C')})`} disabled={!img} onClick={() => tell('copy')}>Copy</button>
       </header>
       <div className="stage" ref={stage}>
         {img && (
@@ -338,7 +339,7 @@ export function Editor({ id, active, leaving }: TabProps) {
         )}
         {reading && flat.length > 0 && (
           <div className="options text">
-            <button className="pill" title="Copy (Ctrl + C)" onClick={copyWords}><Icon name="copy" size={15} />{picked.length ? 'Copy selection' : 'Copy all text'}</button>
+            <button className="pill" title={`Copy (${ctrl('C')})`} onClick={copyWords}><Icon name="copy" size={15} />{picked.length ? 'Copy selection' : 'Copy all text'}</button>
             <button className="pill" title="Keeps rows and columns, for Excel or Word" onClick={copyTable}><Icon name="table" size={15} />Copy as table</button>
             <Menu up label="Translate in your browser" className="pill" button={<><Icon name="globe" size={15} />Translate</>}>
               <p>Opens Google Translate in your browser with this text.</p>

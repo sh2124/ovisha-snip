@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { call, pic } from './api'
+import { ctrl } from './system'
 import { Icon } from './Icon'
 
 const src = pic(`pin/${getCurrentWindow().label.split('-')[1]}`)
@@ -33,7 +34,7 @@ export function Pin() {
       <img src={src} alt="Pinned snip" draggable={false} />
       {note && <p role="status">{note}</p>}
       <div onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        <button className="icon" aria-label="Copy" title="Copy (Ctrl + C)" onClick={() => go('copy').then(() => setNote('Copied'))}><Icon name="copy" size={15} /></button>
+        <button className="icon" aria-label="Copy" title={`Copy (${ctrl('C')})`} onClick={() => go('copy').then(() => setNote('Copied'))}><Icon name="copy" size={15} /></button>
         <button className="icon" aria-label="Mark up" title="Mark up" onClick={() => go('edit')}><Icon name="pencil" size={15} /></button>
         <button className="icon" aria-label="Close" title="Close (Esc or double-click)" onClick={() => go('close')}><Icon name="x" size={15} /></button>
       </div>

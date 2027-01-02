@@ -1,5 +1,6 @@
 import '@fontsource-variable/inter'
 import './styles.css'
+import './system'
 import { watchTheme } from './theme'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createRoot } from 'react-dom/client'

@@ -269,6 +269,12 @@ pub fn picture_area(win: [i32; 4], with: Option<[i32; 4]>, screen: [i32; 4]) -> 
     if r[2] - r[0] < 280 || r[3] - r[1] < 180 { screen } else { r }
 }
 
+/// A shortcut from the settings as people read it
+pub fn spell(keys: &str) -> String {
+    let k = if cfg!(target_os = "macos") { keys.replace("Ctrl", "⌃").replace("Alt", "⌥").replace("Shift", "⇧").replace("Super", "⌘") } else { keys.to_string() };
+    k.replace('+', " + ")
+}
+
 /// Words for a pressed key. `None` for everything that could be ordinary typing.
 pub fn key_words(key: u16, ctrl: bool, alt: bool, shift: bool, win: bool) -> Option<String> {
     let (name, alone) = match key {
