@@ -2,7 +2,7 @@
 name: Test
 on:
   push:
-    branches: ['v*']
+    branches: ['v*', 'claude/project-thread-2e0kqy']
   pull_request:
   workflow_dispatch:
 
@@ -40,3 +40,33 @@ jobs:
         shell: pwsh
         timeout-minutes: 6
         run: ./scripts/measure.ps1 (Resolve-Path src-tauri/target/release/ovisha-snip.exe)
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Test on a Mac
+        if: always()
+        working-directory: src-tauri
+        run: mkdir -p ../dist && cargo test -- --nocapture --test-threads 1
+      - name: Build
+        if: always()
+        run: npx tauri build --debug --bundles app
+      - name: Use the app
+        if: always()
+        timeout-minutes: 5
+        run: scripts/try-mac.sh "src-tauri/target/debug/bundle/macos/Ovisha Snip.app" shots
+      - name: Pictures
+        if: always()
+        run: |
+          for f in shots/*.png; do sips -Z 1000 -s format jpeg -s formatOptions 45 "$f" --out "${f%.png}.jpg" >/dev/null; echo "PIC $(basename "$f" .png) $(base64 -i "${f%.png}.jpg" | tr -d '\n')"; done

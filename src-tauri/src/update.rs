@@ -56,7 +56,9 @@ async fn look(app: &AppHandle, asked: bool) {
             let version = up.version.clone();
             *u.ready.lock().unwrap() = Some((up, data));
             set(app, "ready", &version);
-            if u.quiet.load(SeqCst) && idle(app) {
+            // A package of Linux needs the password of the computer, so it waits until someone asks.
+            let silent = !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some();
+            if silent && u.quiet.load(SeqCst) && idle(app) {
                 // Nobody is using it: it can be replaced without anyone noticing.
                 let _ = install(app);
             } else if !asked {
@@ -97,6 +99,11 @@ fn install(app: &AppHandle) -> R<()> {
     let Some((up, data)) = app.state::<Updates>().ready.lock().unwrap().take() else { return Err("There is no update to install".into()) };
     rec::save_open_work(app);
     let r = up.install(&data).map_err(s);
+    // On Windows the installer has closed the app by now. Elsewhere the new files are in place, and it starts again itself.
+    #[cfg(not(windows))]
+    if r.is_ok() {
+        app.restart();
+    }
     // Still here: it did not start.
     set(app, "failed", "");
     r

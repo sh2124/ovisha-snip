@@ -292,6 +292,10 @@ pub fn point_at(x0: i32, y0: i32) {
         d.sync();
     }
 }
+/// Scrolling for the person
+pub fn may_scroll() -> Result<(), String> {
+    if wayland() { Err(NOT_ON_WAYLAND.into()) } else { Ok(()) }
+}
 /// Turns the wheel. Positive is down.
 pub fn wheel(x0: i32, y0: i32, by: i32) {
     point_at(x0, y0);

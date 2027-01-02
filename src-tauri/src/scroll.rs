@@ -131,6 +131,7 @@ fn still(t: &Target) -> R<RgbaImage> {
 
 /// Runs until the end of the page, or until the person chooses Done.
 pub fn run(t: &Target, control: &Control, grown: impl Fn(usize)) -> R<RgbaImage> {
+    platform::may_scroll()?;
     let middle = (t.x + t.w as i32 / 2, t.y + t.h as i32 / 2);
     platform::point_at(middle.0, middle.1);
     std::thread::sleep(Duration::from_millis(250));

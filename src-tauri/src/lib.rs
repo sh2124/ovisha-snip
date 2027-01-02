@@ -158,6 +158,8 @@ fn window<'a>(app: &'a AppHandle, label: &str, title: &str) -> WebviewWindowBuil
         .title(title)
         .visible(false)
         .disable_drag_drop_handler()
+        // On a Mac the first click would otherwise only bring the window to the front.
+        .accept_first_mouse(true)
         // The last one: the camera does not need a second question inside the app, which loads only its own pages.
         // Tauri's own defaults, and: never guess that a window is covered. That guess left the capture screen unpainted.
         .additional_browser_args(&args)
@@ -402,6 +404,7 @@ fn say(app: &AppHandle, title: &str, body: &str) {
 }
 
 fn open_window(app: &AppHandle, label: &str, title: &str, w: f64, h: f64) -> R<()> {
+    platform::in_dock(app, true);
     let win = match app.get_webview_window(label) {
         Some(x) => x,
         None => window(app, label, title).inner_size(w, h).min_inner_size(720.0, 460.0).center().build().map_err(s)?,
@@ -442,7 +445,7 @@ fn begin(app: &AppHandle, mode: &str, delay: u64) {
 }
 
 fn prepare(app: &AppHandle, a: &App, mode: String, delay: u64) -> R<()> {
-    platform::remember_front();
+    platform::remember_front(app);
     rec::drawing_off(app);
     // Windows leaves most of our own windows out of every picture, so only the others need time to go away.
     // This must be asked before hiding: Windows forgets it for as long as a window is hidden.
@@ -560,9 +563,7 @@ fn lift(app: &AppHandle) -> Option<Session> {
             let _ = w.hide();
         }
     }
-    if ses.is_some() {
-        platform::give_back(app);
-    }
+    platform::give_back(app);
     ses
 }
 
@@ -1284,8 +1285,12 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let line = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&item("home", "Open Ovisha Snip")?, &item("area", "New snip")?, &item("record", "Record")?, &item("steps", "Make a guide from clicks")?, &item("scroll", "Scrolling capture")?, &item("text", "Copy text from screen")?, &item("pin", "Pin last snip to the screen")?, &item("panel", "Open clipboard")?, &line, &float, &item("settings", "Settings")?, &item("quit", "Quit")?])?;
     *app.state::<App>().float_menu.lock().unwrap() = Some(float);
-    TrayIconBuilder::with_id("tray")
-        .icon(app.default_window_icon().expect("the app has an icon").clone())
+    // The menu bar of a Mac has icons in one color, which it turns light or dark itself.
+    #[cfg(target_os = "macos")]
+    let tray = TrayIconBuilder::with_id("tray").icon_templated(tauri::include_image!("icons/menubar.png"));
+    #[cfg(not(target_os = "macos"))]
+    let tray = TrayIconBuilder::with_id("tray").icon(app.default_window_icon().expect("the app has an icon").clone());
+    tray
         .tooltip("Ovisha Snip")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -1300,6 +1305,29 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    Ok(())
+}
+
+/// The menu at the top of a Mac. Without it, ⌘C and ⌘V would not work in our own windows either.
+#[cfg(target_os = "macos")]
+fn menu_bar(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::Submenu;
+    let own = |id: &str, t: &str, key: &str| MenuItem::with_id(app, id, t, true, Some(key));
+    let line = PredefinedMenuItem::separator(app)?;
+    let about = PredefinedMenuItem::about(app, Some("About Ovisha Snip"), None)?;
+    let (hide, others, all) = (PredefinedMenuItem::hide(app, None)?, PredefinedMenuItem::hide_others(app, None)?, PredefinedMenuItem::show_all(app, None)?);
+    let (undo, redo, cut, copy, paste, every) = (PredefinedMenuItem::undo(app, None)?, PredefinedMenuItem::redo(app, None)?, PredefinedMenuItem::cut(app, None)?, PredefinedMenuItem::copy(app, None)?, PredefinedMenuItem::paste(app, None)?, PredefinedMenuItem::select_all(app, None)?);
+    let (small, large, close) = (PredefinedMenuItem::minimize(app, None)?, PredefinedMenuItem::fullscreen(app, None)?, PredefinedMenuItem::close_window(app, None)?);
+    let menu = Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(app, "Ovisha Snip", true, &[&about, &line, &own("settings", "Settings…", "Cmd+,")?, &line, &hide, &others, &all, &line, &own("quit", "Quit Ovisha Snip", "Cmd+Q")?])?,
+            &Submenu::with_items(app, "Edit", true, &[&undo, &redo, &line, &cut, &copy, &paste, &every])?,
+            &Submenu::with_items(app, "Window", true, &[&small, &large, &close])?,
+        ],
+    )?;
+    app.set_menu(menu)?;
+    // Choices of the icon in the menu bar come here too, and have been handled there.
     Ok(())
 }
 
@@ -1377,6 +1405,7 @@ pub fn run() {
             }
             if let (WindowEvent::Destroyed, "main") = (e, w.label()) {
                 let app = w.app_handle().clone();
+                platform::in_dock(&app, false);
                 std::thread::spawn(move || shortcuts(&app));
             }
         })
@@ -1420,6 +1449,9 @@ pub fn run() {
             autostart(&h, start);
             shortcuts(&h);
             app.manage(update::Updates::default());
+            #[cfg(target_os = "macos")]
+            menu_bar(&h)?;
+            platform::in_dock(&h, false);
             tray(&h)?;
             theme(&h, &h.state::<App>().settings().theme);
             helper_windows(&h)?;
@@ -1434,7 +1466,12 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("Ovisha Snip could not start");
-    app.run(|_, e| {
+    app.run(|_app, e| {
+        // Opened again from the Dock, Launchpad or Finder while it is running
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = e {
+            act(_app, "home");
+        }
         // Closing a window keeps the app in the tray. Only Quit ends it.
         if let tauri::RunEvent::ExitRequested { api, code: None, .. } = e {
             api.prevent_exit();

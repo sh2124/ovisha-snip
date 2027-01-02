@@ -19,7 +19,7 @@ pub use mac::*;
 #[cfg(target_os = "macos")]
 mod mac_video;
 #[cfg(target_os = "macos")]
-pub use mac_video::{AvEncoder as Encoder, Grabber, Reader};
+pub use mac_video::{AvEncoder as Encoder, Ear, Grabber, Reader};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -175,7 +175,7 @@ pub fn raise(w: &tauri::WebviewWindow) {
 }
 
 /// Pictures of all screens, in the order of `areas`. One at a time, except where the system gives them together.
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 pub fn freeze(areas: &[[i32; 4]]) -> Result<Vec<image::RgbaImage>, String> {
     areas.iter().map(|a| capture(a[0], a[1], a[2] as u32, a[3] as u32)).collect()
 }
@@ -188,9 +188,16 @@ pub fn desktop_shortcuts(_: &[(&str, String)]) -> bool {
 }
 /// A Mac does not go back to the last program by itself when our windows go away.
 #[cfg(not(target_os = "macos"))]
-pub fn remember_front() {}
+pub fn remember_front(_: &tauri::AppHandle) {}
 #[cfg(not(target_os = "macos"))]
 pub fn give_back(_: &tauri::AppHandle) {}
+#[cfg(not(target_os = "macos"))]
+pub fn in_dock(_: &tauri::AppHandle, _: bool) {}
+/// Whether this app can turn the wheel in other programs
+#[cfg(windows)]
+pub fn may_scroll() -> Result<(), String> {
+    Ok(())
+}
 
 /// The orange ring around a click: blue, green, red, unused for each pixel.
 #[cfg(not(windows))]

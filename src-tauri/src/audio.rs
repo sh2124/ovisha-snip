@@ -50,6 +50,9 @@ pub struct Mixer {
     _streams: Vec<cpal::Stream>,
     #[cfg(target_os = "linux")]
     _streams: Vec<crate::platform::Ear>,
+    /// A Mac gives what it plays in the same way as what it shows.
+    #[cfg(target_os = "macos")]
+    _ear: Option<crate::platform::Ear>,
 }
 
 impl Mixer {
@@ -62,6 +65,14 @@ impl Mixer {
         let (mut m, mut missing) = (Self::default(), vec![]);
         for (on, is_mic, name) in [(mic, true, "microphone"), (system, false, "system sound")] {
             if !on {
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if !is_mic {
+                let queue = Queue::default();
+                let mut f = Feed::new(queue.clone(), 2, RATE);
+                m._ear = crate::platform::Ear::open(move |d| f.push(d.iter().copied()));
+                if m._ear.is_some() { m.queues.push(queue) } else { missing.push(name) }
                 continue;
             }
             let run = || -> Option<(Queue, cpal::Stream)> {
