@@ -2,7 +2,7 @@
 name: Test
 on:
   push:
-    branches: ['v*', 'claude/project-thread-2e0kqy']
+    branches: ['v*']
   pull_request:
   workflow_dispatch:
 
