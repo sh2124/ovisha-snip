@@ -8,6 +8,8 @@ New-Item $Out -ItemType Directory -Force | Out-Null
 $Out = (Resolve-Path $Out).Path
 $id = Get-Content "$root/store/identity.json" -Raw | ConvertFrom-Json
 $failed = @()
+# PowerShell 7 cannot always use this module by itself.
+Import-Module Appx -UseWindowsPowerShell -WarningAction Ignore
 function Check($what, $ok) { Write-Host "$(if ($ok) { 'ok    ' } else { 'FAILED' }) $what"; if (-not $ok) { $script:failed += $what } }
 function WaitFor($what) { foreach ($i in 1..60) { if (& $what) { return $true }; Start-Sleep -Milliseconds 500 }; return $false }
 function Picture($name) {
@@ -22,7 +24,7 @@ function Picture($name) {
 $copy = "$Out/signed.msix"
 Copy-Item $Msix $copy -Force
 $cert = New-SelfSignedCertificate -Type Custom -Subject $id.publisher -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
-Export-Certificate $cert "$Out/test.cer" | Out-Null
+Export-Certificate -Cert $cert -FilePath "$Out/test.cer" | Out-Null
 Import-Certificate "$Out/test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
 & $tool sign /fd SHA256 /sha1 $cert.Thumbprint $copy | Out-Host

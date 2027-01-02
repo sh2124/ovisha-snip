@@ -1,0 +1,29 @@
+name: Store try (temporary)
+on:
+  push:
+    branches: [claude/project-thread-tr5rs3]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh run download 53245512390 -n store-package -D in
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: ./scripts/msix-test.ps1 (Get-ChildItem in -Recurse -Filter *.msix)[0].FullName out/check
+      - if: always()
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem out/check/*.png) {
+            $i = [Drawing.Image]::FromFile($f.FullName); $m = New-Object IO.MemoryStream
+            (New-Object Drawing.Bitmap $i, 1000, ([int](1000 * $i.Height / $i.Width))).Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+            $b = [Convert]::ToBase64String($m.ToArray())
+            for ($n = 0; $n -lt $b.Length; $n += 4000) { "PIC $($f.Name) " + $b.Substring($n, [Math]::Min(4000, $b.Length - $n)) }
+          }
